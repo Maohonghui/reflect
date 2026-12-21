@@ -5,6 +5,7 @@ import { LIMITS } from '@shared/constants'
 import { eachDateKey, localRangeToMs } from '@shared/date'
 import type { EntryListResult, TimeEntryView } from '@shared/types'
 import { AppError } from '../errors'
+import { recordTombstone } from './sync/tombstones'
 
 interface EntryRow {
   id: string
@@ -158,6 +159,7 @@ export class EntryService {
   remove(id: string): { id: string } {
     this.requireRow(id)
     this.db.prepare('DELETE FROM time_entries WHERE id = ?').run(id)
+    recordTombstone(this.db, 'entry', id, this.now())
     return { id }
   }
 

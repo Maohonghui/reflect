@@ -1,6 +1,6 @@
 {
   "name": "reflect",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Reflect - 本地优先的时间记录、复盘与行动桌面应用",
   "author": "Reflect",
@@ -13,10 +13,18 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build && node e2e/verify.mjs",
+    "build:mobile": "vite build --config vite.mobile.config.ts",
+    "sync:android": "npm run build:mobile && cap sync android",
+    "apk:debug": "npm run sync:android && cd android && gradlew.bat assembleDebug",
+    "apk:release": "npm run sync:android && cd android && gradlew.bat assembleRelease",
     "dist": "npm run build && electron-builder --win nsis",
     "dist:dir": "npm run build && electron-builder --win dir"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
     "@tanstack/react-query": "^5.108.9",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
@@ -26,6 +34,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@playwright/test": "^1.66.1",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^8.0.0",

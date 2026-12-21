@@ -388,7 +388,7 @@ export function AnalyticsPage(): React.JSX.Element {
             <span className="eyebrow">下一步 · AI 复盘</span>
             <h2 id="analytics-ai-title">数字看完了，想听听另一种视角吗？</h2>
             <p>
-              让 DeepSeek 读一读 {selection.rangeLabel} 的时间占比，给出具体、温和、可以马上开始的生活建议。
+              用本地规则周报或 DeepSeek 读一读 {selection.rangeLabel} 的时间占比，给出具体、温和、可以马上开始的生活建议。
             </p>
           </div>
           <button

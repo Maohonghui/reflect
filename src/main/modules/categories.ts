@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Category } from '@shared/types'
 import type { CreateCategoryInput, UpdateCategoryInput } from '@shared/contracts'
 import { AppError } from '../errors'
+import { recordTombstone } from './sync/tombstones'
 
 export interface CategoryRow {
   id: string
@@ -116,6 +117,7 @@ export class CategoryService {
       return { outcome: 'archived', category: this.get(id) }
     }
     this.db.prepare('DELETE FROM categories WHERE id = ?').run(id)
+    recordTombstone(this.db, 'category', id, this.now())
     return { outcome: 'deleted', category: null }
   }
 

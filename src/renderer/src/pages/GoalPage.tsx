@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { NavLink, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   CalendarDays,
@@ -516,6 +516,20 @@ export function GoalPage(): React.JSX.Element {
 
   return (
     <div className="page goal-page" style={horizonStyle}>
+      <nav className="goal-horizon-tabs" aria-label="切换行动系统">
+        {horizons.map((item) => (
+          <NavLink
+            key={item.key}
+            to={`/goals/${item.key}`}
+            className={`goal-horizon-tab ${item.key === horizonKey ? 'is-active' : ''}`}
+            style={{ '--tab-color': item.color } as CSSProperties}
+          >
+            <span className="goal-horizon-dot" aria-hidden="true" />
+            <strong>{item.name}</strong>
+            <small>{item.zhName}</small>
+          </NavLink>
+        ))}
+      </nav>
       <header className="goal-head">
         <div className="goal-head-icon" aria-hidden="true">
           <Icon size={28} strokeWidth={1.7} />

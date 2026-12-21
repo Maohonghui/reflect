@@ -15,8 +15,10 @@ import {
 import type { UpdatePrefsInput } from '@shared/contracts'
 import type { DesktopPrefs } from '@shared/types'
 import { AiSettingsForm } from '../components/AiSettingsForm'
+import { SyncPanel } from '../components/SyncPanel'
 import { useToast } from '../components/Toast'
 import { getErrorMessage, unwrap } from '../lib/api'
+import { isMobileRuntime } from '../lib/mobile-api'
 
 const REMINDER_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -78,16 +80,21 @@ function platformLabel(platform: string): string {
   if (platform === 'win32') return 'Windows'
   if (platform === 'darwin') return 'macOS'
   if (platform === 'linux') return 'Linux'
+  if (platform === 'android') return 'Android'
+  if (platform === 'ios') return 'iOS'
+  if (platform === 'web') return 'Web'
   return platform
 }
 
 export function SettingsPage(): React.JSX.Element {
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const isMobile = isMobileRuntime()
 
   const prefsQuery = useQuery({
     queryKey: ['prefs'],
-    queryFn: async () => unwrap(window.reflect.prefs.get())
+    queryFn: async () => unwrap(window.reflect.prefs.get()),
+    enabled: !isMobile
   })
   const infoQuery = useQuery({
     queryKey: ['app', 'info'],
@@ -149,7 +156,47 @@ export function SettingsPage(): React.JSX.Element {
   const timeChanged = prefs ? timeDraft.trim() !== prefs.reminderTime : false
 
   let prefsPanel: React.JSX.Element
-  if (prefsQuery.isLoading) {
+  if (isMobile) {
+    prefsPanel = (
+      <section className="panel settings-panel settings-mobile-info" aria-labelledby="settings-mobile-title">
+        <div className="panel-head">
+          <div>
+            <span className="eyebrow">手机端 · Reflect Mobile</span>
+            <h2 id="settings-mobile-title" className="panel-title">
+              随身记录，回到电脑做更深的复盘
+            </h2>
+          </div>
+          <Sparkles size={19} className="panel-head-icon" aria-hidden="true" />
+        </div>
+        <div className="settings-rows">
+          <div className="sync-mobile-note">
+            <span className="sync-status-icon" aria-hidden="true">
+              <Database size={17} />
+            </span>
+            <div>
+              <strong>手机端数据保存在本机</strong>
+              <small>
+                时间记录、词条、Todo / Task / Insight 与本地规则周报都保存在这个 App
+                的私有存储中。卸载 App 或清除应用数据会删除它们，记得先导出明文同步文件备份。
+              </small>
+            </div>
+          </div>
+          <div className="sync-mobile-note">
+            <span className="sync-status-icon" aria-hidden="true">
+              <Sparkles size={17} />
+            </span>
+            <div>
+              <strong>离线规则周报，不含 DeepSeek 密钥</strong>
+              <small>
+                手机端「AI 复盘」使用内置规则生成本地周报，不保存 DeepSeek API Key。需要 DeepSeek
+                分析时，请在电脑端生成，报告会随明文同步文件一起出现在手机的历史复盘里。
+              </small>
+            </div>
+          </div>
+        </div>
+      </section>
+    )
+  } else if (prefsQuery.isLoading) {
     prefsPanel = (
       <section className="panel settings-panel" aria-busy="true" aria-label="正在加载桌面偏好">
         <div className="skeleton skeleton-line skeleton-line-short" />
@@ -304,25 +351,31 @@ export function SettingsPage(): React.JSX.Element {
         <div>
           <span className="eyebrow">偏好 · Settings</span>
           <h1 className="page-title">设置</h1>
-          <p className="page-subtitle">把 Reflect 调整成适合你的节奏。所有偏好都会自动保存在本机。</p>
+          <p className="page-subtitle">
+            {isMobile
+              ? '手机端偏好、数据存储与同步方式说明。所有同步文件都是不加密的明文 JSON。'
+              : '把 Reflect 调整成适合你的节奏。偏好和 API Key 只留在本机；同步内容仅通过你选择的明文文件传递。'}
+          </p>
         </div>
       </header>
 
       <div className="settings-layout">
         <div className="settings-main">{prefsPanel}</div>
         <aside className="settings-aside">
-          <section className="panel settings-ai-panel" aria-labelledby="settings-ai-title">
-            <div className="panel-head">
-              <div>
-                <span className="eyebrow">AI 复盘</span>
-                <h2 id="settings-ai-title" className="panel-title">
-                  DeepSeek 连接
-                </h2>
+          {!isMobile ? (
+            <section className="panel settings-ai-panel" aria-labelledby="settings-ai-title">
+              <div className="panel-head">
+                <div>
+                  <span className="eyebrow">AI 复盘</span>
+                  <h2 id="settings-ai-title" className="panel-title">
+                    DeepSeek 连接
+                  </h2>
+                </div>
+                <Sparkles size={19} className="panel-head-icon" aria-hidden="true" />
               </div>
-              <Sparkles size={19} className="panel-head-icon" aria-hidden="true" />
-            </div>
-            <AiSettingsForm />
-          </section>
+              <AiSettingsForm />
+            </section>
+          ) : null}
 
           <section className="panel settings-about" aria-labelledby="settings-about-title">
             <div className="panel-head">
@@ -340,8 +393,12 @@ export function SettingsPage(): React.JSX.Element {
                   <Database size={16} />
                 </span>
                 <div>
-                  <strong>数据留在本机</strong>
-                  <p>时间记录、词条和 Todo / Task / Insight 任务保存在这台电脑上。</p>
+                  <strong>本机优先，同步由你决定</strong>
+                  <p>
+                    {isMobile
+                      ? '手机端的数据保存在本机 App 私有存储中，刷新页面不会丢失；卸载 App 或清除应用数据会删除它们。使用同步与备份里的导出/导入，通过网盘明文 JSON 文件与电脑互传。'
+                      : '时间记录、词条和 Todo / Task / Insight 默认保存在这台电脑上。开启同步后，才会把用户数据以未加密的明文 JSON 写入你选择的网盘目录。'}
+                  </p>
                 </div>
               </li>
               <li>
@@ -349,20 +406,26 @@ export function SettingsPage(): React.JSX.Element {
                   <Sparkles size={16} />
                 </span>
                 <div>
-                  <strong>只在你主动复盘时联网</strong>
+                  <strong>DeepSeek 只在你主动点击时联网</strong>
                   <p>
-                    生成 AI 复盘时，仅将所选区间的统计快照发送给你配置的 DeepSeek
-                    接口。单条备注不会上传；任务仅在勾选后以标题、目标日期和完成状态参与分析。
+                    {isMobile
+                      ? '手机端只生成离线本地规则周报，不发起 AI 网络请求，也不保存 API Key。电脑端生成的 DeepSeek 报告会以只读内容保存在同步文件里，可随文件导入手机回看。'
+                      : '本地规则周报全程不联网。使用 DeepSeek 复盘时，仅将所选区间的统计快照发送给你配置的接口；单条备注不会上传，任务仅在勾选后以标题、目标日期和完成状态参与分析。API Key 不会写入同步文件。'}
                   </p>
                 </div>
               </li>
             </ul>
             <div className="about-version">
               <span>Reflect {infoQuery.data ? `v${infoQuery.data.version}` : ''}</span>
-              {infoQuery.data ? <span>{platformLabel(infoQuery.data.platform)} 桌面版</span> : null}
+              {infoQuery.data ? (
+                <span>{platformLabel(infoQuery.data.platform)} {isMobile ? '移动版' : '桌面版'}</span>
+              ) : null}
             </div>
           </section>
         </aside>
+      </div>
+      <div className="settings-sync-wrap">
+        <SyncPanel />
       </div>
     </div>
   )

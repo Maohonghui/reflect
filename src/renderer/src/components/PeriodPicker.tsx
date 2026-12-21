@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowRight, CalendarDays, TriangleAlert } from 'lucide-react'
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react'
 import { LIMITS } from '@shared/constants'
 import {
   PERIOD_PRESETS,
@@ -7,6 +7,7 @@ import {
   eachDateKey,
   isValidDateKey,
   resolveBuiltinPeriod,
+  shiftPeriodAnchor,
   startOfWeekKey
 } from '@shared/date'
 import type { BuiltinPeriodPresetId, PeriodPresetId } from '@shared/date'
@@ -22,7 +23,10 @@ export interface PeriodSelection {
   dayCount: number
   error: string | null
   query: PeriodQuery | null
+  canGoNext: boolean
   choosePreset: (preset: PeriodPresetId) => void
+  goPrev: () => void
+  goNext: () => void
   setCustomStart: (value: string) => void
   setCustomEnd: (value: string) => void
 }
@@ -61,6 +65,7 @@ export function usePeriodSelection(todayKey: string, initial?: PeriodSelectionIn
   const [preset, setPreset] = useState<PeriodPresetId>(
     initialIsCustom ? 'custom' : initial?.preset && initial.preset !== 'custom' ? initial.preset : 'week'
   )
+  const [anchorDate, setAnchorDate] = useState(todayKey)
   const [customStart, setCustomStart] = useState(
     initialIsCustom && initial?.startDate ? initial.startDate : weekStart
   )
@@ -72,9 +77,14 @@ export function usePeriodSelection(todayKey: string, initial?: PeriodSelectionIn
     const builtin =
       preset === 'custom'
         ? null
-        : resolveBuiltinPeriod(preset as BuiltinPeriodPresetId, todayKey, todayKey)
+        : resolveBuiltinPeriod(preset as BuiltinPeriodPresetId, anchorDate, todayKey)
     const startDate = builtin ? builtin.startDate : customStart
     const endDate = builtin ? builtin.endDate : customEnd
+    const nextStart =
+      preset === 'custom'
+        ? endDate
+        : shiftPeriodAnchor(preset as BuiltinPeriodPresetId, anchorDate, 1)
+    const canGoNext = preset !== 'custom' && nextStart <= todayKey
     const validation = builtin
       ? { error: null as string | null, dayCount: eachDateKey(startDate, endDate).length }
       : validateCustomRange(customStart, customEnd)
@@ -90,23 +100,36 @@ export function usePeriodSelection(todayKey: string, initial?: PeriodSelectionIn
       dayCount: validation.dayCount,
       error: validation.error,
       query: validDates ? { startDate, endDate } : null,
+      canGoNext,
       choosePreset: (next) => {
         if (next === 'custom' && preset !== 'custom') {
           if (validDates) {
             setCustomStart(startDate)
             setCustomEnd(endDate)
           }
+        } else if (next !== 'custom' && preset !== next) {
+          setAnchorDate(todayKey)
         }
         setPreset(next)
+      },
+      goPrev: () => {
+        if (preset !== 'custom') {
+          setAnchorDate((current) => shiftPeriodAnchor(preset as BuiltinPeriodPresetId, current, -1))
+        }
+      },
+      goNext: () => {
+        if (preset !== 'custom' && canGoNext) {
+          setAnchorDate((current) => shiftPeriodAnchor(preset as BuiltinPeriodPresetId, current, 1))
+        }
       },
       setCustomStart,
       setCustomEnd
     }
-  }, [preset, customStart, customEnd, todayKey])
+  }, [preset, anchorDate, customStart, customEnd, todayKey])
 }
 
 export function PeriodPicker({ selection }: { selection: PeriodSelection }): React.JSX.Element {
-  const { preset, query, rangeLabel, dayCount, error } = selection
+  const { preset, query, rangeLabel, dayCount, error, label } = selection
   return (
     <div className="period-picker">
       <div className="preset-row" role="group" aria-label="选择时间范围">
@@ -123,6 +146,31 @@ export function PeriodPicker({ selection }: { selection: PeriodSelection }): Rea
           </button>
         ))}
       </div>
+
+      {preset !== 'custom' ? (
+        <div className="period-step">
+          <button
+            type="button"
+            className="icon-btn icon-btn-sm"
+            aria-label="上一个周期"
+            title="上一个周期"
+            onClick={selection.goPrev}
+          >
+            <ChevronLeft size={17} aria-hidden="true" />
+          </button>
+          <span className="period-current-label">{label}</span>
+          <button
+            type="button"
+            className="icon-btn icon-btn-sm"
+            aria-label="下一个周期"
+            title={selection.canGoNext ? '下一个周期' : '已经到当前周期了'}
+            disabled={!selection.canGoNext}
+            onClick={selection.goNext}
+          >
+            <ChevronRight size={17} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
 
       {preset === 'custom' ? (
         <div className="custom-range">

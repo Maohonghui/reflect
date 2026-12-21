@@ -282,3 +282,84 @@ export interface ReminderSettingsInput {
   reminderTime: string
   soundEnabled: boolean
 }
+
+// ── Plaintext backup & cloud-folder sync ─────────────────────────────────────
+
+/** Stored (not joined) shape of a time entry. This is what sync files carry. */
+export interface StoredTimeEntry {
+  id: string
+  categoryId: string
+  startAt: number
+  endAt: number
+  note: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export type SyncEntity = 'category' | 'entry' | 'commitment' | 'report'
+
+export interface SyncTombstone {
+  entity: SyncEntity
+  id: string
+  deletedAt: number
+}
+
+/**
+ * Human-readable, deliberately UNENCRYPTED sync/backup document.
+ * API keys, AI settings and app preferences are never part of this payload.
+ */
+export interface SyncPayload {
+  format: 'shijian-sync'
+  version: 1
+  exportedAt: number
+  categories: Category[]
+  entries: StoredTimeEntry[]
+  commitments: Commitment[]
+  reports: AiReport[]
+  tombstones: SyncTombstone[]
+}
+
+export interface SyncCounts {
+  categories: number
+  entries: number
+  commitments: number
+  reports: number
+  tombstones: number
+}
+
+export interface MergeStats {
+  added: number
+  updated: number
+  deleted: number
+  changed: boolean
+  counts: SyncCounts
+}
+
+export type SyncDirection = 'pushed' | 'pulled' | 'merged' | 'unchanged'
+
+export interface SyncStatus {
+  available: boolean
+  folderPath: string | null
+  folderLabel: string | null
+  fileName: string
+  lastSyncAt: number | null
+  lastResult: { at: number; direction: SyncDirection; stats: MergeStats } | null
+  exists: boolean
+}
+
+export interface SyncResult {
+  at: number
+  direction: SyncDirection
+  stats: MergeStats
+}
+
+export interface ExportResult {
+  fileName: string
+  path?: string | null
+  counts: SyncCounts
+}
+
+export interface ImportResult {
+  fileName: string
+  stats: MergeStats
+}

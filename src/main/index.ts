@@ -9,8 +9,10 @@ import {
   nativeImage,
   powerMonitor,
   safeStorage,
+  shell,
   Tray
 } from 'electron'
+import type { OpenDialogOptions, SaveDialogOptions } from 'electron'
 import { CHANNELS } from '@shared/channels'
 import { getTodayKey } from '@shared/date'
 import type { AppInfo, ReminderEvent } from '@shared/types'
@@ -25,6 +27,7 @@ import { EntryService } from './modules/entries'
 import { PreferencesService, type AutoLaunchAdapter } from './modules/preferences'
 import { ReminderScheduler } from './modules/reminders'
 import { SettingsStore } from './modules/settings-store'
+import { SyncService } from './modules/sync/sync-service'
 import type { SecretStore } from './security/secret-store'
 
 app.setName('Reflect')
@@ -219,6 +222,7 @@ async function bootstrap(): Promise<void> {
   const entries = new EntryService(db, timezone)
   const analytics = new AnalyticsService(db, timezone)
   const commitments = new CommitmentService(db)
+  const sync = new SyncService(db, store)
   // Isolated data directories are a development/test hook; never let them change
   // the operating system's login-item settings on first run.
   const manageSystemIntegration = app.isPackaged && !isolatedDataDir
@@ -259,6 +263,7 @@ async function bootstrap(): Promise<void> {
     analytics,
     commitments,
     ai,
+    sync,
     prefs,
     timezone,
     appInfo,
@@ -269,6 +274,48 @@ async function bootstrap(): Promise<void> {
     onRendererReady: () => {
       rendererReady = true
       flushPendingReminder()
+    },
+    pickSyncFolder: async (defaultPath) => {
+      const fallback = join(app.getPath('documents'), 'ReflectSync')
+      mkdirSync(fallback, { recursive: true })
+      const options: OpenDialogOptions = {
+        title: '选择同步文件夹（建议放在网盘同步目录）',
+        defaultPath: defaultPath || fallback,
+        properties: ['openDirectory', 'createDirectory']
+      }
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options)
+      return result.canceled ? null : (result.filePaths[0] ?? null)
+    },
+    revealPath: async (path) => {
+      const failure = await shell.openPath(path)
+      if (failure) throw new Error(failure)
+    },
+    pickSyncExportPath: async (defaultName) => {
+      const folder = sync.getStatus().folderPath || app.getPath('documents')
+      const options: SaveDialogOptions = {
+        title: '导出明文同步文件',
+        defaultPath: join(folder, defaultName),
+        filters: [{ name: '时笺同步文件', extensions: ['json'] }]
+      }
+      const result = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, options)
+        : await dialog.showSaveDialog(options)
+      return result.canceled || !result.filePath ? null : result.filePath
+    },
+    pickSyncImportPath: async () => {
+      const folder = sync.getStatus().folderPath || app.getPath('documents')
+      const options: OpenDialogOptions = {
+        title: '导入明文同步文件',
+        defaultPath: folder,
+        properties: ['openFile'],
+        filters: [{ name: '时笺同步文件', extensions: ['json'] }]
+      }
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options)
+      return result.canceled ? null : (result.filePaths[0] ?? null)
     }
   })
 

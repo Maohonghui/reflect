@@ -67,7 +67,7 @@ describe('database migrations', () => {
       { key: 'insight', name: 'Insight', zh_name: '长期方向' }
     ])
     const versions = db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>
-    expect(versions).toEqual([{ version: 1 }])
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }])
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
   })
 
@@ -97,7 +97,7 @@ describe('database migrations', () => {
 
       let tick = 0
       const bad: Migration = {
-        version: 2,
+        version: 3,
         name: 'failing-migration',
         up(handle) {
           handle.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)').run('partial', 'yes', nowMs)
@@ -106,12 +106,15 @@ describe('database migrations', () => {
       }
       expect(() => openDatabase(path, () => 1000 + tick++, [...migrations, bad])).toThrow('boom')
       const check = new DatabaseSync(path)
-      expect(check.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toEqual([{ version: 1 }])
+      expect(check.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toEqual([
+        { version: 1 },
+        { version: 2 }
+      ])
       expect(check.prepare('SELECT value FROM app_settings WHERE key = ?').get('partial')).toBeUndefined()
       check.close()
 
       const good: Migration = {
-        version: 2,
+        version: 3,
         name: 'add-second-table',
         up(handle) {
           handle.exec('CREATE TABLE custom_note (id TEXT PRIMARY KEY)')
@@ -122,7 +125,8 @@ describe('database migrations', () => {
       const verified = openDatabase(path, () => 9999, migrations)
       expect(verified.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all()).toEqual([
         { version: 1, name: 'initial-schema-and-seeds' },
-        { version: 2, name: 'add-second-table' }
+        { version: 2, name: 'sync-tombstones' },
+        { version: 3, name: 'add-second-table' }
       ])
       expect(verified.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'custom_note'").get()).toEqual({
         name: 'custom_note'
@@ -134,7 +138,7 @@ describe('database migrations', () => {
   })
 
   it('exposes schema registry metadata', () => {
-    expect(migrations.map((migration) => migration.version)).toEqual([1])
+    expect(migrations.map((migration) => migration.version)).toEqual([1, 2])
   })
 })
 

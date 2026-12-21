@@ -26,6 +26,7 @@ import type { CategoryService } from './modules/categories'
 import type { CommitmentService } from './modules/commitments'
 import type { EntryService } from './modules/entries'
 import type { PreferencesService } from './modules/preferences'
+import type { SyncService } from './modules/sync/sync-service'
 import { toErrorPayload } from './errors'
 
 export interface IpcHandlerLike {
@@ -41,12 +42,17 @@ export interface IpcDependencies {
   analytics: AnalyticsService
   commitments: CommitmentService
   ai: AiService
+  sync: SyncService
   prefs: PreferencesService
   timezone: string
   appInfo: () => AppInfo
   snooze: (minutes: number) => boolean
   onPrefsChanged: () => void
   onRendererReady: () => void
+  pickSyncFolder: (defaultPath?: string) => Promise<string | null>
+  revealPath: (path: string) => Promise<void>
+  pickSyncExportPath: (defaultName: string) => Promise<string | null>
+  pickSyncImportPath: () => Promise<string | null>
 }
 
 const categoryUpdateEnvelope = z.object({
@@ -144,6 +150,12 @@ export function registerIpcHandlers(ipc: IpcHandlerLike, deps: IpcDependencies):
   handle(CHANNELS.aiGenerateReport, (raw) =>
     deps.ai.generateReport(generateReportInputSchema.parse(raw))
   )
+  handle(CHANNELS.aiGenerateLocalReport, (raw) =>
+    deps.ai.generateLocalReport(generateReportInputSchema.parse(raw))
+  )
+  handle(CHANNELS.aiRemoveReport, (raw) =>
+    deps.ai.removeReport(reportIdSchema.parse(raw).id)
+  )
   handle(CHANNELS.aiListReports, (raw) => {
     const input = listReportsInputSchema.parse(raw ?? {})
     return deps.ai.listReports(input.limit ?? 30)
@@ -151,6 +163,33 @@ export function registerIpcHandlers(ipc: IpcHandlerLike, deps: IpcDependencies):
   handle(CHANNELS.aiGetReport, (raw) =>
     deps.ai.getReport(reportIdSchema.parse(raw).id)
   )
+
+  // ── Plaintext folder sync ────────────────────────────────────────────────
+  handle(CHANNELS.syncGetStatus, () => deps.sync.getStatus())
+  handle(CHANNELS.syncChooseFolder, async () => {
+    const current = deps.sync.getStatus().folderPath ?? undefined
+    const picked = await deps.pickSyncFolder(current)
+    return picked ? deps.sync.setFolder(picked) : null
+  })
+  handle(CHANNELS.syncSetFolder, (raw) => {
+    const { folderPath } = z.object({ folderPath: z.string().min(1).max(1000) }).parse(raw)
+    return deps.sync.setFolder(folderPath)
+  })
+  handle(CHANNELS.syncClearFolder, () => deps.sync.clearFolder())
+  handle(CHANNELS.syncOpenFolder, async () => {
+    const folder = deps.sync.ensureFolder()
+    await deps.revealPath(folder)
+    return true
+  })
+  handle(CHANNELS.syncNow, () => deps.sync.syncNow())
+  handle(CHANNELS.syncExportFile, async () => {
+    const picked = await deps.pickSyncExportPath(`reflect-sync-${deps.timezone ? new Date().toISOString().slice(0, 10) : ''}.json`)
+    return picked ? deps.sync.exportToFile(picked) : null
+  })
+  handle(CHANNELS.syncImportFile, async () => {
+    const picked = await deps.pickSyncImportPath()
+    return picked ? deps.sync.importFromFile(picked) : null
+  })
 
   // ── Preferences ──────────────────────────────────────────────────────────
   handle(CHANNELS.prefsGet, () => deps.prefs.get())

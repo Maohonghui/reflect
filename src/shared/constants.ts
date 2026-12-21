@@ -73,3 +73,6 @@ export const DEEPSEEK_DEFAULTS = {
   baseUrl: 'https://api.deepseek.com',
   model: 'deepseek-chat'
 } as const
+
+/** Model label stored on reports generated on-device without any network call. */
+export const LOCAL_REPORT_MODEL = '本地规则' as const

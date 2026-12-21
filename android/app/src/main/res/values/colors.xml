@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#1F4B41</color>
+    <color name="colorPrimaryDark">#16362F</color>
+    <color name="colorAccent">#C76B3F</color>
+    <color name="reflect_cream">#F4F1E9</color>
+</resources>

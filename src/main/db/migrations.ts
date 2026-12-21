@@ -108,5 +108,19 @@ export const migrations: Migration[] = [
         )
       }
     }
+  },
+  {
+    version: 2,
+    name: 'sync-tombstones',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+          entity TEXT NOT NULL CHECK (entity IN ('category', 'entry', 'commitment', 'report')),
+          id TEXT NOT NULL,
+          deleted_at INTEGER NOT NULL,
+          PRIMARY KEY (entity, id)
+        );
+      `)
+    }
   }
 ]

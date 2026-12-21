@@ -7,6 +7,7 @@ import {
   countDays,
   eachDateKey,
   endOfMonthKey,
+  endOfQuarterKey,
   isValidDateKey,
   isValidReminderTime,
   localRangeToMs,
@@ -15,6 +16,7 @@ import {
   resolveBuiltinPeriod,
   shiftPeriodAnchor,
   startOfMonthKey,
+  startOfQuarterKey,
   startOfWeekKey,
   todayKeyInTimezone,
   zonedStartOfDayMs
@@ -91,35 +93,52 @@ describe('zoned time helpers', () => {
 describe('period presets', () => {
   const today = '2026-12-23' // Wednesday
 
-  it('resolves the current and previous weeks', () => {
+  it('offers exactly four presets: week, month, quarter and custom', () => {
     expect(resolveBuiltinPeriod('week', today, today)).toEqual({
       preset: 'week',
-      startDate: '2026-12-21',
-      endDate: '2026-12-27',
+      startDate: '2026-12-23',
+      endDate: '2026-12-29',
       label: '本周'
     })
-    expect(resolveBuiltinPeriod('lastWeek', today, today)).toMatchObject({
-      startDate: '2026-12-14',
-      endDate: '2026-12-20',
+    expect(resolveBuiltinPeriod('week', '2026-12-16', today)).toMatchObject({
+      startDate: '2026-12-16',
+      endDate: '2026-12-22',
       label: '上周'
+    })
+    expect(resolveBuiltinPeriod('week', '2026-12-09', today)).toMatchObject({
+      startDate: '2026-12-09',
+      endDate: '2026-12-15',
+      label: '12月9日 – 12月15日'
+    })
+    expect(resolveBuiltinPeriod('week', '2025-12-31', today)).toMatchObject({
+      startDate: '2025-12-31',
+      endDate: '2026-01-06',
+      label: '2025年12月31日 – 2026年1月6日'
     })
   })
 
-  it('resolves weekends as Saturday through Sunday', () => {
-    expect(resolveBuiltinPeriod('weekend', today, today)).toMatchObject({
-      startDate: '2026-12-26',
-      endDate: '2026-12-27',
-      label: '本周末'
+  it('resolves quarters by calendar boundaries', () => {
+    expect(startOfQuarterKey('2026-12-23')).toBe('2026-10-01')
+    expect(endOfQuarterKey('2026-12-23')).toBe('2026-12-31')
+    expect(startOfQuarterKey('2026-02-14')).toBe('2026-01-01')
+    expect(endOfQuarterKey('2026-05-01')).toBe('2026-06-30')
+    expect(startOfQuarterKey('2024-08-09')).toBe('2024-07-01')
+    expect(endOfQuarterKey('2024-08-09')).toBe('2024-09-30')
+    expect(resolveBuiltinPeriod('quarter', today, today)).toEqual({
+      preset: 'quarter',
+      startDate: '2026-10-01',
+      endDate: '2026-12-31',
+      label: '本季'
     })
-    expect(resolveBuiltinPeriod('lastWeekend', today, today)).toMatchObject({
-      startDate: '2026-12-19',
-      endDate: '2026-12-20',
-      label: '上周末'
+    expect(resolveBuiltinPeriod('quarter', '2026-08-15', today)).toMatchObject({
+      startDate: '2026-07-01',
+      endDate: '2026-09-30',
+      label: '上季'
     })
-    // From a Sunday, "this weekend" is the weekend that is ending today.
-    expect(resolveBuiltinPeriod('weekend', '2026-12-27', '2026-12-27')).toMatchObject({
-      startDate: '2026-12-26',
-      endDate: '2026-12-27'
+    expect(resolveBuiltinPeriod('quarter', '2026-02-15', today)).toMatchObject({
+      startDate: '2026-01-01',
+      endDate: '2026-03-31',
+      label: '2026年第1季度'
     })
   })
 
@@ -129,17 +148,17 @@ describe('period presets', () => {
       endDate: '2026-12-31',
       label: '本月'
     })
-    expect(resolveBuiltinPeriod('lastMonth', today, today)).toMatchObject({
+    expect(resolveBuiltinPeriod('month', '2026-11-10', today)).toMatchObject({
       startDate: '2026-11-01',
       endDate: '2026-11-30',
       label: '上月'
     })
-    expect(resolveBuiltinPeriod('month', '2026-11-10', today)).toMatchObject({
-      startDate: '2026-11-01',
-      endDate: '2026-11-30',
-      label: '2026年11月'
+    expect(resolveBuiltinPeriod('month', '2026-10-10', today)).toMatchObject({
+      startDate: '2026-10-01',
+      endDate: '2026-10-31',
+      label: '2026年10月'
     })
-    expect(resolveBuiltinPeriod('lastMonth', '2026-01-10', today)).toMatchObject({
+    expect(resolveBuiltinPeriod('month', '2025-12-10', today)).toMatchObject({
       startDate: '2025-12-01',
       endDate: '2025-12-31',
       label: '2025年12月'
@@ -151,13 +170,17 @@ describe('period presets', () => {
     })
   })
 
-  it('shifts anchors by weeks or calendar months', () => {
+  it('shifts anchors by weeks, calendar months or quarters', () => {
     expect(shiftPeriodAnchor('week', '2026-12-23', -1)).toBe('2026-12-16')
-    expect(shiftPeriodAnchor('lastWeek', '2026-12-23', 1)).toBe('2026-12-30')
+    expect(shiftPeriodAnchor('week', '2026-12-23', 1)).toBe('2026-12-30')
     expect(shiftPeriodAnchor('month', '2026-01-31', 1)).toBe('2026-02-01')
-    expect(shiftPeriodAnchor('lastMonth', '2026-01-31', -1)).toBe('2025-12-01')
+    expect(shiftPeriodAnchor('month', '2026-01-31', -1)).toBe('2025-12-01')
+    expect(shiftPeriodAnchor('quarter', '2026-10-01', -1)).toBe('2026-07-01')
+    expect(shiftPeriodAnchor('quarter', '2026-10-01', 1)).toBe('2027-01-01')
+    expect(shiftPeriodAnchor('quarter', '2026-02-23', 0)).toBe('2026-01-01')
   })
 })
+
 
 describe('reminder time helpers', () => {
   it('validates HH:mm values', () => {

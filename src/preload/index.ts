@@ -51,8 +51,20 @@ const api: ReflectApi = {
     clearKey: () => invoke(CHANNELS.aiClearKey),
     testConnection: () => invoke(CHANNELS.aiTestConnection),
     generateReport: (input) => invoke(CHANNELS.aiGenerateReport, input),
+    generateLocalReport: (input) => invoke(CHANNELS.aiGenerateLocalReport, input),
+    removeReport: (id) => invoke(CHANNELS.aiRemoveReport, { id }),
     listReports: (limit) => invoke(CHANNELS.aiListReports, limit === undefined ? {} : { limit }),
     getReport: (id) => invoke(CHANNELS.aiGetReport, { id })
+  },
+  sync: {
+    getStatus: () => invoke(CHANNELS.syncGetStatus),
+    chooseFolder: () => invoke(CHANNELS.syncChooseFolder),
+    setFolder: (folderPath) => invoke(CHANNELS.syncSetFolder, { folderPath }),
+    clearFolder: () => invoke(CHANNELS.syncClearFolder),
+    openFolder: () => invoke(CHANNELS.syncOpenFolder),
+    now: () => invoke(CHANNELS.syncNow),
+    exportFile: () => invoke(CHANNELS.syncExportFile),
+    importFile: () => invoke(CHANNELS.syncImportFile)
   },
   prefs: {
     get: () => invoke(CHANNELS.prefsGet),

@@ -89,7 +89,7 @@ node e2e/verify.mjs
 
 1. 修改 `package.json` 的 `version`（例如 `1.1.0`）并提交
 2. 更新 `docs/releases/vX.Y.Z.md`
-3. 构建并上传 Release（默认直连 GitHub）：
+3. 准备好 Windows 安装包与 Android APK（`release/reflect-mobile-vX.Y.Z.apk`，由 `npm run apk:debug` 后复制自 `android/app/build/outputs/apk/debug/app-debug.apk`），然后构建并上传 Release（默认直连 GitHub）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.1.0
@@ -106,8 +106,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 
 1. 定位已安装的 `gh` 与 `git`
 2. 检查 `gh` 登录状态（不读取或打印 token）
 3. 运行 `npm run typecheck`、`npm test`、`npm run dist`
-4. 生成 `release/SHA256SUMS.txt`
-5. 创建或更新 GitHub Release 并上传 `Reflect-Setup-x.y.z.exe` 与校验文件
+4. 找到 `release/Reflect-Setup-*.exe` 与 `release/reflect-mobile-*.apk`（APK 可缺省），为每个产物生成 SHA-256 并写入 `release/SHA256SUMS.txt`
+5. 创建或更新 GitHub Release 并上传安装包、APK 与校验文件（已存在同标签 Release 时用 `--clobber` 覆盖附件并刷新说明）
 
 只校验现有安装包、不重新构建也不上传：
 
@@ -144,3 +144,4 @@ git push origin v1.1.0
   - `Reflect-Setup-1.0.0.exe`，129,209,166 bytes，SHA-256 `0b8ad2428005108e0ae6d17d28c659fbe5b26fc1e662bfae8854a4a53553de2b`（GitHub 服务端 digest 与本地一致）
   - `SHA256SUMS.txt` 附件校验一致
   - 发布提交与标签：`74ab032` / `v1.0.0`
+- 2026-12-21：发布 **v1.1.0**（桌面 + Android 手机版，见 [发布说明](releases/v1.1.0.md)）——发布后在此补记 Release 链接、提交、标签与附件校验值。

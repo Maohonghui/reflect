@@ -2,11 +2,8 @@ import { LIMITS } from './constants'
 
 export const PERIOD_PRESET_IDS = [
   'week',
-  'lastWeek',
   'month',
-  'lastMonth',
-  'weekend',
-  'lastWeekend',
+  'quarter',
   'custom'
 ] as const
 
@@ -19,11 +16,8 @@ export const PERIOD_PRESETS: Array<{
   hint: string
 }> = [
   { id: 'week', label: '本周', hint: '周一到周日' },
-  { id: 'lastWeek', label: '上周', hint: '上一个完整周' },
-  { id: 'month', label: '本月', hint: '当前自然月' },
-  { id: 'lastMonth', label: '上月', hint: '上一个自然月' },
-  { id: 'weekend', label: '本周末', hint: '本周六、周日' },
-  { id: 'lastWeekend', label: '上周末', hint: '上周六、周日' },
+  { id: 'month', label: '本月', hint: '当前自然月，可用箭头切换上月 / 下月' },
+  { id: 'quarter', label: '本季', hint: '当前自然季度，可用箭头切换上季 / 下季' },
   { id: 'custom', label: '自定义', hint: '任意起止日期' }
 ]
 
@@ -228,6 +222,20 @@ export function endOfMonthKey(key: string): string {
   return `${String(year).padStart(4, '0')}-${pad(month)}-${pad(daysInMonth(year, month))}`
 }
 
+/** Quarter is a natural calendar quarter (Q1: Jan–Mar, Q2: Apr–Jun, …). */
+export function startOfQuarterKey(key: string): string {
+  const { year, month } = parseDateKey(key)
+  const quarterStartMonth = Math.floor((month - 1) / 3) * 3 + 1
+  return `${String(year).padStart(4, '0')}-${pad(quarterStartMonth)}-01`
+}
+
+export function endOfQuarterKey(key: string): string {
+  const { year, month } = parseDateKey(key)
+  const quarterEndMonth = Math.floor((month - 1) / 3) * 3 + 3
+  const lastDay = daysInMonth(year, quarterEndMonth)
+  return `${String(year).padStart(4, '0')}-${pad(quarterEndMonth)}-${pad(lastDay)}`
+}
+
 export function eachDateKey(startDate: string, endDate: string): string[] {
   const result: string[] = []
   let cursor = startDate
@@ -273,46 +281,35 @@ export function resolveBuiltinPeriod(
   anchorDate: string,
   todayKey: string
 ): ResolvedPeriod {
-  const thisWeekStart = startOfWeekKey(todayKey)
-  const weekStart = startOfWeekKey(anchorDate)
+  const startDate = shiftPeriodAnchor(preset, anchorDate, 0)
+  const endDate =
+    preset === 'week'
+      ? addDays(startDate, 6)
+      : preset === 'month'
+        ? endOfMonthKey(startDate)
+        : endOfQuarterKey(startDate)
 
-  if (preset === 'week' || preset === 'lastWeek' || preset === 'weekend' || preset === 'lastWeekend') {
-    const isWeekend = preset === 'weekend' || preset === 'lastWeekend'
-    const shiftWeeks = preset === 'lastWeek' || preset === 'lastWeekend' ? -1 : 0
-    const startDate = addDays(weekStart, shiftWeeks * 7 + (isWeekend ? 5 : 0))
-    const endDate = addDays(startDate, isWeekend ? 1 : 6)
-    // The relative label belongs to the *preset*, not to the date it happens to
-    // resolve to. Once the user steps away from the current week we switch to
-    // an explicit date range so "本周" can never sit above last week's numbers.
-    const isCurrentAnchor = weekStart === thisWeekStart
-    const relativeLabel = isWeekend
-      ? shiftWeeks === 0
-        ? '本周末'
-        : '上周末'
-      : shiftWeeks === 0
-        ? '本周'
-        : '上周'
-    const label = isCurrentAnchor
-      ? relativeLabel
-      : shortRangeLabel(startDate, endDate, todayKey)
-    return { preset, startDate, endDate, label }
-  }
-
-  const monthStart = startOfMonthKey(anchorDate)
-  const shiftMonths = preset === 'lastMonth' ? -1 : 0
-  const startDate = addMonths(monthStart, shiftMonths)
-  const endDate = endOfMonthKey(startDate)
-  const thisMonthStart = startOfMonthKey(todayKey)
+  const currentStart = shiftPeriodAnchor(preset, todayKey, 0)
+  const previousStart = shiftPeriodAnchor(preset, currentStart, -1)
   const { year, month } = parseDateKey(startDate)
-  // "本月/上月" is only accurate while the preset still points at the month
-  // next to today. A stale anchor (e.g. after navigating months) gets an
-  // explicit year-month label; the report must never mislabel its own data.
-  const label =
-    monthStart === thisMonthStart
-      ? preset === 'lastMonth'
-        ? '上月'
-        : '本月'
-      : `${year}年${month}月`
+  const relative = {
+    week: ['本周', '上周'],
+    month: ['本月', '上月'],
+    quarter: ['本季', '上季']
+  } as const
+
+  let label: string
+  if (startDate === currentStart) {
+    label = relative[preset][0]
+  } else if (startDate === previousStart) {
+    label = relative[preset][1]
+  } else if (preset === 'week') {
+    label = shortRangeLabel(startDate, endDate, todayKey)
+  } else if (preset === 'month') {
+    label = `${year}年${month}月`
+  } else {
+    label = `${year}年第${Math.floor((month - 1) / 3) + 1}季度`
+  }
   return { preset, startDate, endDate, label }
 }
 
@@ -321,8 +318,11 @@ export function shiftPeriodAnchor(
   anchorDate: string,
   delta: number
 ): string {
-  if (preset === 'month' || preset === 'lastMonth') {
+  if (preset === 'month') {
     return addMonths(startOfMonthKey(anchorDate), delta)
+  }
+  if (preset === 'quarter') {
+    return addMonths(startOfQuarterKey(anchorDate), delta * 3)
   }
   return addDays(anchorDate, delta * 7)
 }

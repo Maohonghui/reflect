@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { DEEPSEEK_DEFAULTS } from '@shared/constants'
+import { DEEPSEEK_DEFAULTS, LOCAL_REPORT_MODEL } from '@shared/constants'
 import {
   aiReportContentSchema,
   type GenerateReportInput,
@@ -14,11 +14,13 @@ import type {
   AiSnapshot,
   AiTestResult
 } from '@shared/types'
+import { generateLocalReportContent } from '@shared/local-report'
 import { AppError } from '../../errors'
 import type { SecretStore } from '../../security/secret-store'
 import { AnalyticsService } from '../analytics'
 import { CommitmentService } from '../commitments'
 import type { SettingsStore } from '../settings-store'
+import { recordTombstone } from '../sync/tombstones'
 import type { LlmProvider } from './deepseek'
 import { buildRepairMessages, buildReportMessages, buildSnapshot } from './prompt'
 
@@ -169,27 +171,9 @@ export class AiService {
   }
 
   async generateReport(input: GenerateReportInput): Promise<AiReport> {
-    const analytics = this.analytics.summary(input)
-    if (analytics.recordedMs <= 0 || analytics.byCategory.length === 0) {
-      throw new AppError('NO_DATA', '这个时间段还没有已记录的时间，先去记一笔，再回来让 DeepSeek 帮你复盘吧。')
-    }
+    const { includeCommitments, snapshot } = this.prepareSnapshot(input)
     const apiKey = this.resolveKey()
     const settings = this.getSettings()
-    const includeCommitments = input.includeCommitments === true
-
-    const horizons = includeCommitments ? this.commitments.listHorizons() : []
-    const commitmentsByHorizon = Object.fromEntries(
-      horizons.map((horizon) => [horizon.key, this.commitments.list(horizon.key)])
-    )
-    const nowMs = this.now()
-    const snapshot = buildSnapshot({
-      analytics,
-      nowMs,
-      timezone: this.timezone,
-      includeCommitments,
-      horizons,
-      commitmentsByHorizon
-    })
 
     const first = await this.provider.chat({
       apiKey,
@@ -221,15 +205,64 @@ export class AiService {
       )
     }
 
+    return this.insertReport(input, settings.model, includeCommitments, parsed.content, snapshot)
+  }
+
+  /** Generate and persist an offline report from local rules only. */
+  generateLocalReport(input: GenerateReportInput): AiReport {
+    const { includeCommitments, snapshot } = this.prepareSnapshot(input)
+    const content = aiReportContentSchema.parse(generateLocalReportContent(snapshot))
+    return this.insertReport(input, LOCAL_REPORT_MODEL, includeCommitments, content, snapshot)
+  }
+
+  removeReport(id: string): { id: string } {
+    const row = this.db.prepare('SELECT id FROM ai_reports WHERE id = ?').get(id)
+    if (!row) throw new AppError('NOT_FOUND', '这份复盘报告不存在或已被删除。')
+    this.db.prepare('DELETE FROM ai_reports WHERE id = ?').run(id)
+    recordTombstone(this.db, 'report', id, this.now())
+    return { id }
+  }
+
+  private prepareSnapshot(input: GenerateReportInput): {
+    includeCommitments: boolean
+    snapshot: AiSnapshot
+  } {
+    const analytics = this.analytics.summary(input)
+    if (analytics.recordedMs <= 0 || analytics.byCategory.length === 0) {
+      throw new AppError('NO_DATA', '这个时间段还没有已记录的时间，先去记一笔，再回来生成复盘吧。')
+    }
+    const includeCommitments = input.includeCommitments === true
+    const horizons = includeCommitments ? this.commitments.listHorizons() : []
+    const commitmentsByHorizon = Object.fromEntries(
+      horizons.map((horizon) => [horizon.key, this.commitments.list(horizon.key)])
+    )
+    const snapshot = buildSnapshot({
+      analytics,
+      nowMs: this.now(),
+      timezone: this.timezone,
+      includeCommitments,
+      horizons,
+      commitmentsByHorizon
+    })
+    return { includeCommitments, snapshot }
+  }
+
+  private insertReport(
+    input: GenerateReportInput,
+    model: string,
+    includeCommitments: boolean,
+    content: AiReportContent,
+    snapshot: AiSnapshot
+  ): AiReport {
     const report: AiReport = {
       id: randomUUID(),
       startDate: input.startDate,
       endDate: input.endDate,
-      model: settings.model,
+      model,
       includeCommitments,
-      content: parsed.content,
+      content,
       snapshot,
-      createdAt: nowMs
+      createdAt: this.now()
     }
     this.db
       .prepare(
@@ -242,9 +275,9 @@ export class AiService {
         report.startDate,
         report.endDate,
         report.model,
-        includeCommitments ? 1 : 0,
+        report.includeCommitments ? 1 : 0,
         JSON.stringify(snapshot),
-        JSON.stringify(parsed.content),
+        JSON.stringify(content),
         report.createdAt
       )
     return report

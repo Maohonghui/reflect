@@ -21,10 +21,14 @@ import type {
   Commitment,
   DesktopPrefs,
   EntryListResult,
+  ExportResult,
   Horizon,
+  ImportResult,
   PeriodQuery,
   ReminderEvent,
   Result,
+  SyncResult,
+  SyncStatus,
   TimeEntryView
 } from './types'
 
@@ -65,8 +69,20 @@ export interface ReflectApi {
     clearKey(): Promise<Result<AiSettingsPublic>>
     testConnection(): Promise<Result<AiTestResult>>
     generateReport(input: GenerateReportInput): Promise<Result<AiReport>>
+    generateLocalReport(input: GenerateReportInput): Promise<Result<AiReport>>
+    removeReport(id: string): Promise<Result<{ id: string }>>
     listReports(limit?: number): Promise<Result<AiReportSummary[]>>
     getReport(id: string): Promise<Result<AiReport>>
+  }
+  sync: {
+    getStatus(): Promise<Result<SyncStatus>>
+    chooseFolder(): Promise<Result<SyncStatus | null>>
+    setFolder(folderPath: string): Promise<Result<SyncStatus>>
+    clearFolder(): Promise<Result<SyncStatus>>
+    openFolder(): Promise<Result<boolean>>
+    now(): Promise<Result<SyncResult>>
+    exportFile(): Promise<Result<ExportResult | null>>
+    importFile(): Promise<Result<ImportResult | null>>
   }
   prefs: {
     get(): Promise<Result<DesktopPrefs>>

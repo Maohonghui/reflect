@@ -141,8 +141,11 @@ async function runAiScenario() {
       if (!goal.ok) throw new Error('seed goal failed: ' + JSON.stringify(goal))
     }, { secretNote: SECRET_NOTE, secretDetails: SECRET_DETAILS })
 
-    // Before configuring: the page must show the unconfigured guide, not crash.
+    // Before configuring: the page must show the local-first guide, not crash.
     await page.getByRole('link', { name: /AI 复盘/ }).click()
+    await page.getByRole('button', { name: '配置 DeepSeek（可选）' }).waitFor()
+    await page.getByRole('button', { name: '生成本地周报' }).waitFor()
+    await page.getByRole('button', { name: '配置 DeepSeek（可选）' }).click()
     await page.locator('#ai-setup-title').waitFor()
 
     // Fill settings through the real form (including advanced base URL).
@@ -151,12 +154,14 @@ async function runAiScenario() {
     await page.getByLabel('Base URL', { exact: true }).fill(mock.baseUrl)
     await page.getByLabel('模型', { exact: true }).fill('mock-deepseek-chat')
     await page.getByRole('button', { name: '保存并启用' }).click()
-    // Once configured the settings panel collapses and the header offers "AI 设置".
-    const toggleSettings = page.getByRole('button', { name: 'AI 设置', exact: true })
-    await toggleSettings.waitFor({ timeout: 8_000 })
-    await toggleSettings.click()
     await page.getByText(/已连接 · 本地密钥/).waitFor({ timeout: 8_000 })
     await page.getByText(/mock-deepseek-chat · 重启后仍然有效/).waitFor()
+    // The panel can be collapsed and re-opened from the page header.
+    await page.getByRole('button', { name: '收起 DeepSeek 设置' }).click()
+    const toggleSettings = page.getByRole('button', { name: 'DeepSeek 已连接 · 设置', exact: true })
+    await toggleSettings.waitFor()
+    await toggleSettings.click()
+    await page.getByText(/已连接 · 本地密钥/).waitFor()
     console.log('AI: settings saved and status shows connected')
 
     // Public settings must never expose the raw key.
@@ -176,7 +181,7 @@ async function runAiScenario() {
 
     // Generate with commitments included.
     await page.locator('label.checkbox-row input[type="checkbox"]').check()
-    await page.getByRole('button', { name: '生成 AI 复盘' }).click()
+    await page.getByRole('button', { name: '用 DeepSeek 复盘' }).click()
     const reportCard = page.locator('article.report-card')
     await reportCard.waitFor({ timeout: 20_000 })
     for (const expected of [

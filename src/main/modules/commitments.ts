@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { CreateCommitmentInput, UpdateCommitmentInput } from '@shared/contracts'
 import type { Commitment, Horizon } from '@shared/types'
 import { AppError } from '../errors'
+import { recordTombstone } from './sync/tombstones'
 
 interface HorizonRow {
   key: string
@@ -134,6 +135,7 @@ export class CommitmentService {
   remove(id: string): { id: string } {
     this.requireRow(id)
     this.db.prepare('DELETE FROM commitments WHERE id = ?').run(id)
+    recordTombstone(this.db, 'commitment', id, this.now())
     return { id }
   }
 

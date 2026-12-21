@@ -5,6 +5,8 @@
 
 [简体中文](README.md) | **English**
 
+> **Note:** This English README documents the v1.0.0 desktop-only release. The current **v1.1.0** adds an Android companion app, offline local-rule reviews, and unencrypted plaintext file sync. See the [Chinese README](README.md) and [sync guide](docs/同步说明.md) for v1.1.0.
+
 **A local-first desktop app for honest self-reflection.** Track where your time goes, understand the shape of your week with a pie chart, turn that picture into a concrete AI reflection, and carry the insight into goals you can actually check off.
 
 > Current version: **v1.0.0** · Windows x64  

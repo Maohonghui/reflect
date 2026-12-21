@@ -5,7 +5,6 @@ import { CalendarDays, Clock3, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-r
 import type { Category, TimeEntryView } from '@shared/types'
 import { CategoryManagerModal } from '../components/CategoryManagerModal'
 import { ConfirmDialog } from '../components/ConfirmDialog'
-import { DonutChart } from '../components/DonutChart'
 import { EmptyState } from '../components/EmptyState'
 import { EntryFormModal } from '../components/EntryFormModal'
 import { PeriodPicker, usePeriodSelection } from '../components/PeriodPicker'
@@ -59,13 +58,6 @@ export function TimePage(): React.JSX.Element {
     enabled: activeQuery !== null
   })
   const list = activeQuery ? entriesQuery.data : undefined
-
-  const analyticsQuery = useQuery({
-    queryKey: ['analytics', periodQuery.startDate, periodQuery.endDate],
-    queryFn: async () => unwrap(window.reflect.analytics.summary(periodQuery)),
-    enabled: activeQuery !== null && list !== undefined
-  })
-  const analytics = activeQuery ? analyticsQuery.data : undefined
 
   const wantsNewEntry = searchParams.get('new') === '1'
   const wantsReflection = searchParams.get('reflect') === '1'
@@ -144,14 +136,11 @@ export function TimePage(): React.JSX.Element {
     )
   } else if (entriesQuery.isLoading) {
     body = (
-      <div className="time-layout" aria-busy="true" aria-label="正在加载时间记录">
+      <div className="time-layout time-layout-single" aria-busy="true" aria-label="正在加载时间记录">
         <div className="day-list">
           <div className="skeleton skeleton-block" />
           <div className="skeleton skeleton-block skeleton-block-short" />
         </div>
-        <aside className="time-aside">
-          <div className="panel skeleton skeleton-panel" />
-        </aside>
       </div>
     )
   } else if (entriesQuery.isError) {
@@ -192,7 +181,7 @@ export function TimePage(): React.JSX.Element {
     )
   } else {
     body = (
-      <div className="time-layout">
+      <div className="time-layout time-layout-single">
         <div className="day-list">
           <div className="day-list-head">
             <h2 className="section-title">每日时间线</h2>
@@ -305,32 +294,6 @@ export function TimePage(): React.JSX.Element {
           })}
         </div>
 
-        <aside className="time-aside" aria-label="本周期时间分布">
-          <div className="panel aside-panel">
-            <div className="aside-panel-head">
-              <div>
-                <span className="eyebrow">本周期构成</span>
-                <h2 className="aside-title">{selection.label}</h2>
-              </div>
-              <span className="aside-coverage">{formatPercent(coverage)} 已记录</span>
-            </div>
-            {analytics ? (
-              <DonutChart analytics={analytics} />
-            ) : (
-              <div className="donut-loading" aria-busy="true">
-                <div className="skeleton skeleton-donut" />
-                <div className="skeleton-lines">
-                  <div className="skeleton skeleton-line" />
-                  <div className="skeleton skeleton-line" />
-                  <div className="skeleton skeleton-line skeleton-line-short" />
-                </div>
-              </div>
-            )}
-            <p className="aside-footnote">
-              留白的时间也如实呈现。它只是还没被命名，不代表被浪费。
-            </p>
-          </div>
-        </aside>
       </div>
     )
   }
@@ -340,9 +303,9 @@ export function TimePage(): React.JSX.Element {
       <header className="page-head">
         <div>
           <span className="eyebrow">回看 · Time Log</span>
-          <h1 className="page-title">时间记录</h1>
+          <h1 className="page-title">时间账本</h1>
           <p className="page-subtitle">
-            给每一段时间一个名字，看看日子究竟流向了哪里。
+            记下每段时间花在了哪里。饼图和趋势，请到「时间分析」查看。
           </p>
         </div>
         <button

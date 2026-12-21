@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  BookOpen,
   CalendarClock,
   Check,
-  Clock3,
   Copy,
   Eye,
+  FileText,
   History,
   Lightbulb,
   Loader2,
@@ -16,16 +17,20 @@ import {
   Settings2,
   Sparkles,
   Target,
+  Trash2,
   TriangleAlert
 } from 'lucide-react'
+import { LOCAL_REPORT_MODEL } from '@shared/constants'
 import { isValidDateKey } from '@shared/date'
 import type { AiReport, AiReportSummary } from '@shared/types'
 import { AiSettingsForm } from '../components/AiSettingsForm'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState } from '../components/EmptyState'
 import { PeriodPicker, usePeriodSelection } from '../components/PeriodPicker'
 import { useToast } from '../components/Toast'
 import { useTodayKey } from '../hooks/useTodayKey'
 import { getErrorMessage, isApiError, unwrap } from '../lib/api'
+import { isMobileRuntime } from '../lib/mobile-api'
 import {
   formatDateInput,
   formatDateRange,
@@ -78,6 +83,7 @@ function fallbackCopy(text: string): boolean {
 }
 
 export function AiPage(): React.JSX.Element {
+  const isMobile = isMobileRuntime()
   const todayKey = useTodayKey()
   const { toast } = useToast()
   const queryClient = useQueryClient()
@@ -100,10 +106,18 @@ export function AiPage(): React.JSX.Element {
   const [showSettings, setShowSettings] = useState(false)
   const [includeCommitments, setIncludeCommitments] = useState(false)
   const [generating, setGenerating] = useState(false)
+  const [generatingLocal, setGeneratingLocal] = useState(false)
+  const busy = generating || generatingLocal
   const [generateError, setGenerateError] = useState<string | null>(null)
   const [activeReport, setActiveReport] = useState<AiReport | null>(null)
   const [loadingReportId, setLoadingReportId] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string
+    startDate: string
+    endDate: string
+  } | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const interactedRef = useRef(false)
   const autoSelectedRef = useRef(false)
@@ -175,7 +189,7 @@ export function AiPage(): React.JSX.Element {
   )
 
   const handleGenerate = async (): Promise<void> => {
-    if (!activeQuery || generating || !configured) return
+    if (!activeQuery || busy || !configured) return
     interactedRef.current = true
     setGenerating(true)
     setGenerateError(null)
@@ -198,6 +212,46 @@ export function AiPage(): React.JSX.Element {
       }
     } finally {
       setGenerating(false)
+    }
+  }
+
+  const handleGenerateLocal = async (): Promise<void> => {
+    if (!activeQuery || busy) return
+    interactedRef.current = true
+    setGeneratingLocal(true)
+    setGenerateError(null)
+    try {
+      const report = await unwrap(
+        window.reflect.ai.generateLocalReport({
+          startDate: activeQuery.startDate,
+          endDate: activeQuery.endDate,
+          includeCommitments
+        })
+      )
+      setActiveReport(report)
+      setCopied(false)
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'reports'] })
+      toast('本地周报已生成，没有联网。')
+    } catch (error) {
+      setGenerateError(getErrorMessage(error))
+    } finally {
+      setGeneratingLocal(false)
+    }
+  }
+
+  const handleDeleteReport = async (): Promise<void> => {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    try {
+      await unwrap(window.reflect.ai.removeReport(deleteTarget.id))
+      if (activeReport?.id === deleteTarget.id) setActiveReport(null)
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'reports'] })
+      setDeleteTarget(null)
+      toast('这份复盘已删除。')
+    } catch (error) {
+      toast(getErrorMessage(error), 'error')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -262,19 +316,26 @@ export function AiPage(): React.JSX.Element {
     )
   } else if (activeReport) {
     const content = activeReport.content
+    const isLocal = activeReport.model === LOCAL_REPORT_MODEL
     reportArea = (
       <article className="report-card" aria-labelledby="report-range-title">
         <header className="report-head">
           <div>
-            <span className="eyebrow">AI 复盘 · 生成于 {formatDateTime(activeReport.createdAt)}</span>
+            <span className="eyebrow">
+              {isLocal ? '本地周报 · 离线生成于' : 'AI 复盘 · 生成于'} {formatDateTime(activeReport.createdAt)}
+            </span>
             <h2 id="report-range-title" className="report-range">
               {formatDateRange(activeReport.startDate, activeReport.endDate)}
             </h2>
           </div>
           <div className="report-meta-chips">
-            <span className="meta-chip">
-              <Sparkles size={13} aria-hidden="true" />
-              {activeReport.model}
+            <span className={`meta-chip ${isLocal ? 'meta-chip-local' : ''}`}>
+              {isLocal ? (
+                <BookOpen size={13} aria-hidden="true" />
+              ) : (
+                <Sparkles size={13} aria-hidden="true" />
+              )}
+              {isLocal ? '本地规则 · 未联网' : activeReport.model}
             </span>
             {activeReport.includeCommitments ? (
               <span className="meta-chip">
@@ -342,7 +403,7 @@ export function AiPage(): React.JSX.Element {
             <span className="report-section-index">02</span>
             <div>
               <span className="eyebrow">建议</span>
-              <h3 id="report-suggestions-title">接下来一周，可以试试</h3>
+              <h3 id="report-suggestions-title">接下来，可以试试</h3>
             </div>
             <Lightbulb size={19} className="report-section-icon" aria-hidden="true" />
           </header>
@@ -376,11 +437,31 @@ export function AiPage(): React.JSX.Element {
         </section>
 
         <footer className="report-foot">
-          <p>复盘由 AI 根据时间占比生成，仅供参考。你的感受和判断，永远比数字更重要。</p>
-          <button type="button" className="btn btn-soft btn-sm" onClick={() => void handleCopy()}>
-            {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-            {copied ? '已复制' : '复制文字'}
-          </button>
+          <p>
+            {isLocal
+              ? '这份周报由本地规则根据时间统计离线生成，没有联网，也没有调用 DeepSeek，仅供参考。你的感受和判断，永远比数字更重要。'
+              : '复盘由 AI 根据时间占比生成，仅供参考。你的感受和判断，永远比数字更重要。'}
+          </p>
+          <div className="report-foot-actions">
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => void handleCopy()}>
+              {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+              {copied ? '已复制' : '复制文字'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-danger-text"
+              onClick={() =>
+                setDeleteTarget({
+                  id: activeReport.id,
+                  startDate: activeReport.startDate,
+                  endDate: activeReport.endDate
+                })
+              }
+            >
+              <Trash2 size={15} aria-hidden="true" />
+              删除
+            </button>
+          </div>
         </footer>
       </article>
     )
@@ -388,12 +469,12 @@ export function AiPage(): React.JSX.Element {
     reportArea = (
       <div className="panel empty-panel ai-empty-report">
         <EmptyState
-          icon={Sparkles}
-          title={configured ? '准备好听听另一种视角了吗？' : '先连接 DeepSeek'}
+          icon={BookOpen}
+          title="写一份不用联网的周报"
           description={
-            configured
-              ? '选好你想回看的时间范围，点一下「生成 AI 复盘」。AI 会先看数据，再给出观察和可以马上开始的小建议。'
-              : '在上面填入 DeepSeek API Key 并保存，就可以让 AI 帮你读一读时间占比了。'
+            isMobile
+              ? '选好时间范围，用「本地规则」生成一份离线周报：看时间占比、找节奏，再带走一两条可以马上开始的小建议。需要 DeepSeek 深入复盘时，在电脑端生成后把同步文件导入手机即可。'
+              : '选好时间范围，先用「本地规则」生成一份离线周报：看时间占比、找节奏，再带走一两条可以马上开始的小建议。也可以展开 DeepSeek 设置，让 AI 换一个视角。'
           }
         />
       </div>
@@ -433,12 +514,12 @@ export function AiPage(): React.JSX.Element {
           {reports.map((item) => {
             const active = activeReport?.id === item.id
             return (
-              <li key={item.id}>
+              <li key={item.id} className={`history-row ${active ? 'is-active' : ''}`}>
                 <button
                   type="button"
                   className={`history-item ${active ? 'is-active' : ''}`}
                   onClick={() => void openReport(item.id)}
-                  disabled={loadingReportId !== null}
+                  disabled={loadingReportId !== null || busy}
                   aria-current={active ? 'true' : undefined}
                 >
                   <div className="history-item-top">
@@ -456,7 +537,24 @@ export function AiPage(): React.JSX.Element {
                     <span>已记录 {formatHours(item.recordedHours * 3_600_000)} h</span>
                     <span>覆盖率 {formatPercent(item.coverage)}</span>
                     {item.includeCommitments ? <span>含任务</span> : null}
+                    {item.model === LOCAL_REPORT_MODEL ? <span>本地 · 离线</span> : null}
                   </div>
+                </button>
+                <button
+                  type="button"
+                  className="history-delete"
+                  aria-label={`删除 ${formatDateRangeCompact(item.startDate, item.endDate)} 的复盘`}
+                  title="删除这份复盘"
+                  onClick={() =>
+                    setDeleteTarget({
+                      id: item.id,
+                      startDate: item.startDate,
+                      endDate: item.endDate
+                    })
+                  }
+                  disabled={deleting || busy}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
                 </button>
               </li>
             )
@@ -469,46 +567,44 @@ export function AiPage(): React.JSX.Element {
     <div className="page">
       <header className="page-head">
         <div>
-          <span className="eyebrow">对话 · AI Review</span>
+          <span className="eyebrow">复盘 · Reflection</span>
           <h1 className="page-title">AI 复盘</h1>
           <p className="page-subtitle">
-            把时间账本交给 DeepSeek，换一个不评判的视角，看看生活正在往哪里去。
+            {isMobile
+              ? '默认用本地规则离线生成周报；DeepSeek 深入复盘可在电脑端生成，再通过明文同步文件带到手机。'
+              : '默认用本地规则离线生成周报；想换一个更深入的视角时，再让 DeepSeek 读一读你的时间账本。'}
           </p>
         </div>
-        {configured ? (
-          <button
-            type="button"
-            className="btn btn-soft"
-            onClick={() => setShowSettings((value) => !value)}
-            aria-expanded={showSettings}
-          >
-            <Settings2 size={16} aria-hidden="true" />
-            {showSettings ? '收起 AI 设置' : 'AI 设置'}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className={`btn ${showSettings ? 'btn-primary' : 'btn-soft'}`}
+          onClick={() => setShowSettings((value) => !value)}
+          aria-expanded={showSettings}
+        >
+          <Settings2 size={16} aria-hidden="true" />
+          {showSettings ? '收起 DeepSeek 设置' : configured ? 'DeepSeek 已连接 · 设置' : '配置 DeepSeek（可选）'}
+        </button>
       </header>
 
-      {settingsQuery.isLoading ? (
-        <section className="panel ai-setup-panel" aria-busy="true">
-          <div className="skeleton skeleton-line skeleton-line-short" />
-          <div className="skeleton skeleton-input" />
-        </section>
-      ) : settingsQuery.isError ? (
-        <section className="panel ai-setup-panel" aria-label="AI 设置">
-          <AiSettingsForm />
-        </section>
-      ) : !configured || showSettings ? (
+      {showSettings ? (
         <section className="panel ai-setup-panel" aria-labelledby="ai-setup-title">
           <div className="panel-head">
             <div>
-              <span className="eyebrow">{configured ? '连接设置' : '第一步 · 连接模型'}</span>
+              <span className="eyebrow">可选的联网能力</span>
               <h2 id="ai-setup-title" className="panel-title">
-                {configured ? 'DeepSeek 连接设置' : '先连接 DeepSeek'}
+                DeepSeek 连接设置
               </h2>
             </div>
             <Sparkles size={19} className="panel-head-icon" aria-hidden="true" />
           </div>
-          <AiSettingsForm />
+          {settingsQuery.isLoading ? (
+            <div aria-busy="true">
+              <div className="skeleton skeleton-line skeleton-line-short" />
+              <div className="skeleton skeleton-input" />
+            </div>
+          ) : (
+            <AiSettingsForm />
+          )}
         </section>
       ) : null}
 
@@ -521,39 +617,78 @@ export function AiPage(): React.JSX.Element {
             {selection.label} · {selection.rangeLabel}
           </h2>
           <p>
-            AI 会读取这段时间的汇总占比、每天各类活动的时长和记录覆盖率；不会读取单条备注原文。
+            两种方式都只读取汇总占比、每天各类活动的时长和记录覆盖率，不会读取单条备注原文。本地规则全程不联网。
           </p>
           <label className="checkbox-row">
             <input
               type="checkbox"
               checked={includeCommitments}
               onChange={(event) => setIncludeCommitments(event.target.checked)}
-              disabled={generating}
+              disabled={busy}
             />
             <span>同时参考我的 Todo / Task / Insight 任务标题、目标日期和完成状态（不含详细说明）</span>
           </label>
         </div>
-        <div className="ai-generate-action">
-          <button
-            type="button"
-            className="btn btn-primary btn-lg"
-            onClick={() => void handleGenerate()}
-            disabled={!configured || generating || activeQuery === null}
-          >
-            {generating ? (
-              <Loader2 size={18} className="spin" aria-hidden="true" />
+        <div className="ai-mode-grid">
+          <article className="ai-option-card ai-option-local">
+            <div className="ai-option-head">
+              <span className="ai-option-icon" aria-hidden="true">
+                <BookOpen size={19} />
+              </span>
+              <div>
+                <h3>本地规则周报</h3>
+                <span className="ai-option-tag">离线 · 无需 API Key · 数据不出本机</span>
+              </div>
+            </div>
+            <p>按时间占比、覆盖率和未完成目标，生成观察、可执行的小建议与一个自问。立即完成，结果保存在本机。</p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleGenerateLocal()}
+              disabled={!activeQuery || busy}
+            >
+              {generatingLocal ? (
+                <Loader2 size={17} className="spin" aria-hidden="true" />
+              ) : (
+                <FileText size={17} aria-hidden="true" />
+              )}
+              {generatingLocal ? '正在生成…' : activeReport?.model === LOCAL_REPORT_MODEL ? '重新生成本地周报' : '生成本地周报'}
+            </button>
+          </article>
+          <article className="ai-option-card">
+            <div className="ai-option-head">
+              <span className="ai-option-icon" aria-hidden="true">
+                <Sparkles size={19} />
+              </span>
+              <div>
+                <h3>DeepSeek 深入复盘</h3>
+                <span className="ai-option-tag">
+                  {configured ? `已连接 · ${settings?.model ?? 'deepseek-chat'}` : '需要自己的 API Key · 仅发送统计快照'}
+                </span>
+              </div>
+            </div>
+            <p>把同一份统计快照交给 DeepSeek，让模型用更自然、更个性化的语言写观察与建议，通常需要十几秒。</p>
+            {configured ? (
+              <button
+                type="button"
+                className="btn btn-soft"
+                onClick={() => void handleGenerate()}
+                disabled={!activeQuery || busy}
+              >
+                {generating ? (
+                  <Loader2 size={17} className="spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles size={17} aria-hidden="true" />
+                )}
+                {generating ? '正在复盘…' : '用 DeepSeek 复盘'}
+              </button>
             ) : (
-              <Sparkles size={18} aria-hidden="true" />
+              <button type="button" className="btn btn-soft" onClick={() => setShowSettings(true)}>
+                <Settings2 size={17} aria-hidden="true" />
+                配置 DeepSeek
+              </button>
             )}
-            {generating ? '正在复盘…' : activeReport ? '重新生成复盘' : '生成 AI 复盘'}
-          </button>
-          <span className="generate-hint">
-            {!configured
-              ? '连接 DeepSeek 后即可生成'
-              : activeQuery === null
-                ? '请先调整到有效的日期范围'
-                : '通常需要十几秒，期间可以先做别的事'}
-          </span>
+          </article>
         </div>
       </section>
 
@@ -561,16 +696,6 @@ export function AiPage(): React.JSX.Element {
         <div className="form-error ai-generate-error" role="alert">
           <TriangleAlert size={16} aria-hidden="true" />
           <span>{generateError}</span>
-          {configured && activeQuery ? (
-            <button
-              type="button"
-              className="btn btn-soft btn-xs"
-              onClick={() => void handleGenerate()}
-              disabled={generating}
-            >
-              重试
-            </button>
-          ) : null}
         </div>
       ) : null}
 
@@ -599,6 +724,21 @@ export function AiPage(): React.JSX.Element {
           {historyArea}
         </aside>
       </div>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除这份复盘？"
+        description={
+          deleteTarget
+            ? `将删除 ${formatDateRange(deleteTarget.startDate, deleteTarget.endDate)} 的复盘报告。只删除这一份报告，不会影响时间记录和目标任务；删除后无法恢复。`
+            : ''
+        }
+        confirmLabel="确认删除"
+        loading={deleting}
+        onConfirm={() => void handleDeleteReport()}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

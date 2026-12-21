@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Build Reflect, generate SHA256SUMS.txt, and publish the installer to GitHub Releases.
+  Build Reflect, generate SHA256SUMS.txt, and publish the Windows installer
+  (plus the Android APK when present) to GitHub Releases.
 
 .DESCRIPTION
   Authentication is delegated to GitHub CLI (gh). When you have completed
@@ -15,12 +16,12 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -SkipBuild
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.0.0
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.1.0 -SkipBuild
 #>
 [CmdletBinding()]
 param(
   [string]$Repo = 'Maohonghui/reflect',
-  [string]$Tag = 'v1.0.0',
+  [string]$Tag = 'v1.1.0',
   [switch]$SkipBuild,
   [switch]$SkipRelease,
   [switch]$UseSystemProxy
@@ -84,10 +85,18 @@ if (-not $SkipBuild) {
 
 $exe = Get-ChildItem (Join-Path $root 'release') -Filter 'Reflect-Setup-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $exe) { throw 'No Reflect-Setup-*.exe found in release/. Run without -SkipBuild first.' }
-$hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+$apk = Get-ChildItem (Join-Path $root 'release') -Filter 'reflect-mobile-*.apk' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$artifactNames = @("$Tag`: $($exe.Name)")
+$checksumLines = @()
+foreach ($artifact in @($exe, $apk)) {
+  if (-not $artifact) { continue }
+  $artifactHash = (Get-FileHash $artifact.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  $checksumLines += "$artifactHash  $($artifact.Name)"
+  $artifactNames += $artifact.FullName
+  Write-Host "[4/4] SHA256 $artifactHash  $($artifact.Name)"
+}
 $checksumFile = Join-Path $root 'release\SHA256SUMS.txt'
-"$hash  $($exe.Name)" | Set-Content $checksumFile -Encoding ascii
-Write-Host "[4/4] SHA256 $hash  $($exe.Name)"
+$checksumLines | Set-Content $checksumFile -Encoding ascii
 
 if ($SkipRelease) {
   Write-Host 'Release upload skipped (-SkipRelease).'
@@ -96,19 +105,22 @@ if ($SkipRelease) {
 
 $notesFile = Join-Path $root "docs\releases\$Tag.md"
 if (-not (Test-Path $notesFile)) {
-  $notesFile = Join-Path $root 'docs\releases\v1.0.0.md'
-  Write-Warning "docs/releases/$Tag.md not found; using docs/releases/v1.0.0.md for release notes."
+  throw "Release notes not found: docs/releases/$Tag.md"
 }
 
-Write-Host "Publishing $($exe.Name) to $Repo@$Tag"
+$uploadPaths = @($exe.FullName)
+if ($apk) { $uploadPaths += $apk.FullName }
+$uploadPaths += $checksumFile
+Write-Host "Publishing $($exe.Name) $(if ($apk) { 'and ' + $apk.Name }) to $Repo@$Tag"
 $ErrorActionPreference = 'Continue'
 & $gh release view $Tag --repo $Repo *> $null
 $releaseExists = ($LASTEXITCODE -eq 0)
 $ErrorActionPreference = 'Stop'
 if ($releaseExists) {
-  & $gh release upload $Tag $exe.FullName $checksumFile --repo $Repo --clobber
+  & $gh release upload $Tag @uploadPaths --repo $Repo --clobber
+  & $gh release edit $Tag --repo $Repo --title "Reflect $Tag" --notes-file $notesFile
 } else {
-  & $gh release create $Tag $exe.FullName $checksumFile --repo $Repo --title "Reflect $Tag" --notes-file $notesFile
+  & $gh release create $Tag @uploadPaths --repo $Repo --title "Reflect $Tag" --notes-file $notesFile
 }
 if ($LASTEXITCODE -ne 0) { throw 'GitHub Release upload failed.' }
 

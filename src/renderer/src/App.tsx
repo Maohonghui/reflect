@@ -70,6 +70,13 @@ function AppShell(): React.JSX.Element {
     { to: '/analytics', label: '时间分析', Icon: PieChart },
     { to: '/ai', label: 'AI 复盘', Icon: Sparkles }
   ] as const
+  const mobileNav = [
+    { to: '/time', label: '记录', Icon: Clock },
+    { to: '/analytics', label: '分析', Icon: PieChart },
+    { to: '/ai', label: '复盘', Icon: Sparkles },
+    { to: '/goals/todo', label: '行动', Icon: ListTodo },
+    { to: '/settings', label: '设置', Icon: Settings }
+  ] as const
 
   return (
     <div className="app-shell">
@@ -150,6 +157,26 @@ function AppShell(): React.JSX.Element {
           <Outlet />
         </div>
       </main>
+
+      <nav className="mobile-tabbar" aria-label="移动端主导航">
+        {mobileNav.map(({ to, label, Icon }) => {
+          const isGoals = to.startsWith('/goals')
+          const active = isGoals
+            ? location.pathname.startsWith('/goals')
+            : location.pathname === to
+          return (
+            <NavLink
+              key={to}
+              to={to}
+              className={`mobile-tab ${active ? 'is-active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+            >
+              <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
+              <span>{label}</span>
+            </NavLink>
+          )
+        })}
+      </nav>
     </div>
   )
 }
