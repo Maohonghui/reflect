@@ -144,4 +144,8 @@ git push origin v1.1.0
   - `Reflect-Setup-1.0.0.exe`，129,209,166 bytes，SHA-256 `0b8ad2428005108e0ae6d17d28c659fbe5b26fc1e662bfae8854a4a53553de2b`（GitHub 服务端 digest 与本地一致）
   - `SHA256SUMS.txt` 附件校验一致
   - 发布提交与标签：`74ab032` / `v1.0.0`
-- 2026-12-21：发布 **v1.1.0**（桌面 + Android 手机版，见 [发布说明](releases/v1.1.0.md)）——发布后在此补记 Release 链接、提交、标签与附件校验值。
+- 2026-12-21：发布 **v1.1.0**（桌面 + Android 手机版）：<https://github.com/Maohonghui/reflect/releases/tag/v1.1.0>（发布说明见 [releases/v1.1.0.md](releases/v1.1.0.md)）
+  - `Reflect-Setup-1.1.0.exe`，131,115,911 bytes，SHA-256 `45965e438dd0fd946710a8efc3f5f4a56a89ecb36a0567abc01b033e287c8469`（GitHub 服务端 digest 与本地一致）
+  - `reflect-mobile-v1.1.0.apk`，5,830,056 bytes，SHA-256 `1b987ba363895e51ea8de0782faa1ae1be7a74782ea6189c607cbca8841078d1`（GitHub 服务端 digest 与本地一致；Android debug 签名）
+  - `SHA256SUMS.txt` 已上传并从 Release 下载复核，两个哈希与本地一致
+  - 发布提交：`38954be`（`feat: release Reflect v1.1.0 with Android app and plaintext sync`）；标签：`v1.1.0`
