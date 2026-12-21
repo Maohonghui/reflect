@@ -40,10 +40,10 @@ gh auth status
 ## 2. 仓库与远端（已创建）
 
 - 仓库：`https://github.com/Maohonghui/reflect`
-- 当前可见性：**Private（私有）**，用于安全暂存；需要公开时由你确认后执行：
+- 当前可见性：**Public（公开）**。如需以后临时改为私有，可执行：
 
 ```powershell
-gh repo edit Maohonghui/reflect --visibility public --accept-visibility-change-consequences
+gh repo edit Maohonghui/reflect --visibility private --accept-visibility-change-consequences
 ```
 
 - 远端 `origin`：`https://github.com/Maohonghui/reflect.git`
@@ -139,7 +139,7 @@ git push origin v1.1.0
 
 - 2026-12-21：GitHub 设备授权完成（账号 `Maohonghui`，`repo` / `read:org` / `gist`），配置 git credential helper，之后由 `gh` 自动刷新凭据。
 - 2026-12-21：真实 DeepSeek 最小对话连通性测试通过（未输出明文 Key，也未生成或保存真实报告）。
-- 2026-12-21：创建 GitHub 仓库 `Maohonghui/reflect`（当前私有），推送 `main` 分支。
+- 2026-12-21：创建 GitHub 仓库 `Maohonghui/reflect` 并推送 `main` 分支；随后经用户确认改为 **Public（公开）**。
 - 2026-12-21：发布 **v1.0.0**：<https://github.com/Maohonghui/reflect/releases/tag/v1.0.0>
   - `Reflect-Setup-1.0.0.exe`，129,209,166 bytes，SHA-256 `0b8ad2428005108e0ae6d17d28c659fbe5b26fc1e662bfae8854a4a53553de2b`（GitHub 服务端 digest 与本地一致）
   - `SHA256SUMS.txt` 附件校验一致
