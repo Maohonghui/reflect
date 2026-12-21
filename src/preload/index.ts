@@ -1,0 +1,65 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { ReflectApi } from '../shared/api'
+import { CHANNELS } from '../shared/channels'
+import type { ReminderEvent, Result } from '../shared/types'
+
+function invoke<T>(channel: string, payload?: unknown): Promise<Result<T>> {
+  return ipcRenderer.invoke(channel, payload) as Promise<Result<T>>
+}
+
+const api: ReflectApi = {
+  app: {
+    info: () => invoke(CHANNELS.appInfo),
+    rendererReady: () => invoke(CHANNELS.appRendererReady),
+    onReminder: (listener: (event: ReminderEvent) => void) => {
+      const wrapped = (_event: IpcRendererEvent, payload: ReminderEvent): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(CHANNELS.reminderFire, wrapped)
+      return () => {
+        ipcRenderer.removeListener(CHANNELS.reminderFire, wrapped)
+      }
+    }
+  },
+  categories: {
+    list: () => invoke(CHANNELS.categoriesList),
+    create: (input) => invoke(CHANNELS.categoriesCreate, input),
+    update: (id, input) => invoke(CHANNELS.categoriesUpdate, { id, input }),
+    remove: (id) => invoke(CHANNELS.categoriesRemove, { id })
+  },
+  entries: {
+    list: (query) => invoke(CHANNELS.entriesList, query),
+    create: (input) => invoke(CHANNELS.entriesCreate, input),
+    update: (id, input) => invoke(CHANNELS.entriesUpdate, { id, input }),
+    remove: (id) => invoke(CHANNELS.entriesRemove, { id })
+  },
+  analytics: {
+    summary: (query) => invoke(CHANNELS.analyticsSummary, query)
+  },
+  horizons: {
+    list: () => invoke(CHANNELS.horizonsList)
+  },
+  commitments: {
+    list: (horizonKey) => invoke(CHANNELS.commitmentsList, { horizonKey }),
+    create: (input) => invoke(CHANNELS.commitmentsCreate, input),
+    update: (id, input) => invoke(CHANNELS.commitmentsUpdate, { id, input }),
+    remove: (id) => invoke(CHANNELS.commitmentsRemove, { id })
+  },
+  ai: {
+    getSettings: () => invoke(CHANNELS.aiGetSettings),
+    saveSettings: (input) => invoke(CHANNELS.aiSaveSettings, input),
+    clearKey: () => invoke(CHANNELS.aiClearKey),
+    testConnection: () => invoke(CHANNELS.aiTestConnection),
+    generateReport: (input) => invoke(CHANNELS.aiGenerateReport, input),
+    listReports: (limit) => invoke(CHANNELS.aiListReports, limit === undefined ? {} : { limit }),
+    getReport: (id) => invoke(CHANNELS.aiGetReport, { id })
+  },
+  prefs: {
+    get: () => invoke(CHANNELS.prefsGet),
+    update: (input) => invoke(CHANNELS.prefsUpdate, input),
+    snooze: (minutes) =>
+      invoke(CHANNELS.prefsSnooze, minutes === undefined ? {} : { minutes })
+  }
+}
+
+contextBridge.exposeInMainWorld('reflect', api)

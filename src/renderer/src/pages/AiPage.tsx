@@ -1,0 +1,604 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  CalendarClock,
+  Check,
+  Clock3,
+  Copy,
+  Eye,
+  History,
+  Lightbulb,
+  Loader2,
+  MessageCircle,
+  Quote,
+  RefreshCcw,
+  Settings2,
+  Sparkles,
+  Target,
+  TriangleAlert
+} from 'lucide-react'
+import { isValidDateKey } from '@shared/date'
+import type { AiReport, AiReportSummary } from '@shared/types'
+import { AiSettingsForm } from '../components/AiSettingsForm'
+import { EmptyState } from '../components/EmptyState'
+import { PeriodPicker, usePeriodSelection } from '../components/PeriodPicker'
+import { useToast } from '../components/Toast'
+import { useTodayKey } from '../hooks/useTodayKey'
+import { getErrorMessage, isApiError, unwrap } from '../lib/api'
+import {
+  formatDateInput,
+  formatDateRange,
+  formatDateRangeCompact,
+  formatDateShort,
+  formatDateTime,
+  formatHours,
+  formatPercent
+} from '../lib/format'
+
+function formatReportText(report: AiReport): string {
+  const lines: string[] = [
+    `Reflect · AI 复盘`,
+    `${formatDateRange(report.startDate, report.endDate)}`,
+    `模型：${report.model} · 生成于 ${formatDateTime(report.createdAt)}`,
+    '',
+    report.content.summary,
+    '',
+    '【观察】'
+  ]
+  report.content.observations.forEach((item, index) => {
+    lines.push(`${index + 1}. ${item.title}`, item.detail, `数据依据：${item.evidence}`, '')
+  })
+  lines.push('【可以试试的小建议】')
+  report.content.suggestions.forEach((item, index) => {
+    lines.push(`${index + 1}. ${item.title}`, `行动：${item.action}`, `为什么：${item.reason}`, '')
+  })
+  lines.push('【留给自己的问题】', report.content.reflectionQuestion)
+  return lines.join('\n')
+}
+
+function fallbackCopy(text: string): boolean {
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '-1000px'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.focus()
+  textarea.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(textarea)
+  return ok
+}
+
+export function AiPage(): React.JSX.Element {
+  const todayKey = useTodayKey()
+  const { toast } = useToast()
+  const queryClient = useQueryClient()
+  const [searchParams] = useSearchParams()
+  const rawStart = searchParams.get('startDate')
+  const rawEnd = searchParams.get('endDate')
+  const urlRange =
+    rawStart && rawEnd && isValidDateKey(rawStart) && isValidDateKey(rawEnd) && rawStart <= rawEnd
+      ? { startDate: rawStart, endDate: rawEnd }
+      : null
+  const initialSelection = useMemo(
+    () => (urlRange ? { preset: 'custom' as const, ...urlRange } : undefined),
+    // The URL range only seeds the first render; period changes are owned by the hook afterwards.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  )
+  const selection = usePeriodSelection(todayKey, initialSelection)
+  const activeQuery = selection.query
+
+  const [showSettings, setShowSettings] = useState(false)
+  const [includeCommitments, setIncludeCommitments] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const [generateError, setGenerateError] = useState<string | null>(null)
+  const [activeReport, setActiveReport] = useState<AiReport | null>(null)
+  const [loadingReportId, setLoadingReportId] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  const interactedRef = useRef(false)
+  const autoSelectedRef = useRef(false)
+
+  const settingsQuery = useQuery({
+    queryKey: ['ai', 'settings'],
+    queryFn: async () => unwrap(window.reflect.ai.getSettings())
+  })
+  const settings = settingsQuery.data
+  const configured = settings?.configured === true
+
+  const reportsQuery = useQuery({
+    queryKey: ['ai', 'reports'],
+    queryFn: async () => unwrap(window.reflect.ai.listReports(30))
+  })
+
+  const syncSelectionToRange = (startDate: string, endDate: string): void => {
+    if (selection.preset !== 'custom') selection.choosePreset('custom')
+    selection.setCustomStart(startDate)
+    selection.setCustomEnd(endDate)
+  }
+
+  const openReport = async (id: string, syncRange = true): Promise<void> => {
+    if (loadingReportId) return
+    setLoadingReportId(id)
+    setGenerateError(null)
+    try {
+      const report = await unwrap(window.reflect.ai.getReport(id))
+      setActiveReport(report)
+      setCopied(false)
+      if (syncRange) syncSelectionToRange(report.startDate, report.endDate)
+    } catch (error) {
+      toast(getErrorMessage(error), 'error')
+    } finally {
+      setLoadingReportId(null)
+    }
+  }
+
+  useEffect(() => {
+    if (autoSelectedRef.current || reportsQuery.data === undefined) return
+    autoSelectedRef.current = true
+    if (urlRange || interactedRef.current || generating) return
+    const latest = reportsQuery.data[0]
+    if (latest) void openReport(latest.id)
+    // Only react to the first history load; user actions and URL-provided ranges win.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportsQuery.data])
+
+  // The picker uses a wrapped selection so any range change counts as an explicit user action.
+  const pickerSelection = useMemo(
+    () => ({
+      ...selection,
+      choosePreset: (preset: typeof selection.preset) => {
+        interactedRef.current = true
+        setGenerateError(null)
+        selection.choosePreset(preset)
+      },
+      setCustomStart: (value: string) => {
+        interactedRef.current = true
+        selection.setCustomStart(value)
+      },
+      setCustomEnd: (value: string) => {
+        interactedRef.current = true
+        selection.setCustomEnd(value)
+      }
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selection.preset, selection.startDate, selection.endDate, selection.query, selection.label]
+  )
+
+  const handleGenerate = async (): Promise<void> => {
+    if (!activeQuery || generating || !configured) return
+    interactedRef.current = true
+    setGenerating(true)
+    setGenerateError(null)
+    try {
+      const report = await unwrap(
+        window.reflect.ai.generateReport({
+          startDate: activeQuery.startDate,
+          endDate: activeQuery.endDate,
+          includeCommitments
+        })
+      )
+      setActiveReport(report)
+      setCopied(false)
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'reports'] })
+      toast('AI 复盘已生成。')
+    } catch (error) {
+      setGenerateError(getErrorMessage(error))
+      if (isApiError(error, 'AI_NOT_CONFIGURED') || isApiError(error, 'AI_AUTH')) {
+        setShowSettings(true)
+      }
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const handleCopy = async (): Promise<void> => {
+    if (!activeReport) return
+    const text = formatReportText(activeReport)
+    let ok = false
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+        ok = true
+      }
+    } catch {
+      ok = false
+    }
+    if (!ok) ok = fallbackCopy(text)
+    if (ok) {
+      setCopied(true)
+      toast('复盘文字已复制到剪贴板。')
+      window.setTimeout(() => setCopied(false), 2400)
+    } else {
+      toast('没有复制成功，请手动选择文字复制。', 'error')
+    }
+  }
+
+  const reportIsStale =
+    activeReport !== null &&
+    activeQuery !== null &&
+    (activeReport.startDate !== activeQuery.startDate || activeReport.endDate !== activeQuery.endDate)
+
+  let reportArea: React.JSX.Element
+  if (generating) {
+    reportArea = (
+      <div className="panel ai-generating" role="status" aria-live="polite">
+        <div className="ai-generating-orbit" aria-hidden="true">
+          <span className="orbit-ring orbit-ring-one" />
+          <span className="orbit-ring orbit-ring-two" />
+          <span className="orbit-core">
+            <Sparkles size={24} />
+          </span>
+        </div>
+        <h2>DeepSeek 正在认真读你的时间…</h2>
+        <p>正在整理时间占比、日常节奏，再想想有哪些小而具体的建议可以试试。</p>
+        <div className="ai-generating-steps" aria-hidden="true">
+          <span>汇总时间</span>
+          <i />
+          <span>寻找线索</span>
+          <i />
+          <span>写下建议</span>
+        </div>
+      </div>
+    )
+  } else if (loadingReportId && !activeReport) {
+    reportArea = (
+      <div className="panel report-loading" aria-busy="true" aria-label="正在读取复盘">
+        <div className="skeleton skeleton-line skeleton-line-short" />
+        <div className="skeleton skeleton-line skeleton-line-wide" />
+        <div className="skeleton skeleton-line" />
+        <div className="skeleton skeleton-line skeleton-line-wide" />
+        <div className="skeleton skeleton-block" />
+      </div>
+    )
+  } else if (activeReport) {
+    const content = activeReport.content
+    reportArea = (
+      <article className="report-card" aria-labelledby="report-range-title">
+        <header className="report-head">
+          <div>
+            <span className="eyebrow">AI 复盘 · 生成于 {formatDateTime(activeReport.createdAt)}</span>
+            <h2 id="report-range-title" className="report-range">
+              {formatDateRange(activeReport.startDate, activeReport.endDate)}
+            </h2>
+          </div>
+          <div className="report-meta-chips">
+            <span className="meta-chip">
+              <Sparkles size={13} aria-hidden="true" />
+              {activeReport.model}
+            </span>
+            {activeReport.includeCommitments ? (
+              <span className="meta-chip">
+                <Target size={13} aria-hidden="true" />
+                已参考任务
+              </span>
+            ) : null}
+          </div>
+        </header>
+
+        <div className="report-snapshot-strip">
+          <div>
+            <span>已记录</span>
+            <strong>{formatHours(activeReport.snapshot.recordedHours * 3_600_000)} 小时</strong>
+          </div>
+          <div>
+            <span>已流逝</span>
+            <strong>{formatHours(activeReport.snapshot.elapsedHours * 3_600_000)} 小时</strong>
+          </div>
+          <div>
+            <span>覆盖率</span>
+            <strong>{formatPercent(activeReport.snapshot.coverage)}</strong>
+          </div>
+          <div>
+            <span>时间记录</span>
+            <strong>{activeReport.snapshot.entryCount} 条</strong>
+          </div>
+        </div>
+
+        <div className="report-summary">
+          <span className="report-quote-mark" aria-hidden="true">
+            “
+          </span>
+          <p>{content.summary}</p>
+        </div>
+
+        <section className="report-section" aria-labelledby="report-observations-title">
+          <header className="report-section-head">
+            <span className="report-section-index">01</span>
+            <div>
+              <span className="eyebrow">观察</span>
+              <h3 id="report-observations-title">时间告诉了我们什么</h3>
+            </div>
+            <Eye size={19} className="report-section-icon" aria-hidden="true" />
+          </header>
+          <div className="observation-list">
+            {content.observations.map((item, index) => (
+              <article key={`${index}-${item.title}`} className="observation-card">
+                <div className="observation-title-row">
+                  <span className="observation-number">{String(index + 1).padStart(2, '0')}</span>
+                  <h4>{item.title}</h4>
+                </div>
+                <p>{item.detail}</p>
+                <div className="obs-evidence">
+                  <Quote size={14} aria-hidden="true" />
+                  <span>数据依据：{item.evidence}</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="report-section" aria-labelledby="report-suggestions-title">
+          <header className="report-section-head">
+            <span className="report-section-index">02</span>
+            <div>
+              <span className="eyebrow">建议</span>
+              <h3 id="report-suggestions-title">接下来一周，可以试试</h3>
+            </div>
+            <Lightbulb size={19} className="report-section-icon" aria-hidden="true" />
+          </header>
+          <div className="suggestion-list">
+            {content.suggestions.map((item, index) => (
+              <article key={`${index}-${item.title}`} className="suggestion-card">
+                <div className="suggestion-title-row">
+                  <span className="suggestion-number">{index + 1}</span>
+                  <h4>{item.title}</h4>
+                </div>
+                <p className="suggestion-action">{item.action}</p>
+                <p className="suggestion-reason">
+                  <span>为什么</span>
+                  {item.reason}
+                </p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="reflection-question" aria-labelledby="report-question-title">
+          <span className="reflection-icon" aria-hidden="true">
+            <MessageCircle size={21} />
+          </span>
+          <div>
+            <span id="report-question-title" className="eyebrow">
+              留给自己的问题
+            </span>
+            <p>{content.reflectionQuestion}</p>
+          </div>
+        </section>
+
+        <footer className="report-foot">
+          <p>复盘由 AI 根据时间占比生成，仅供参考。你的感受和判断，永远比数字更重要。</p>
+          <button type="button" className="btn btn-soft btn-sm" onClick={() => void handleCopy()}>
+            {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            {copied ? '已复制' : '复制文字'}
+          </button>
+        </footer>
+      </article>
+    )
+  } else {
+    reportArea = (
+      <div className="panel empty-panel ai-empty-report">
+        <EmptyState
+          icon={Sparkles}
+          title={configured ? '准备好听听另一种视角了吗？' : '先连接 DeepSeek'}
+          description={
+            configured
+              ? '选好你想回看的时间范围，点一下「生成 AI 复盘」。AI 会先看数据，再给出观察和可以马上开始的小建议。'
+              : '在上面填入 DeepSeek API Key 并保存，就可以让 AI 帮你读一读时间占比了。'
+          }
+        />
+      </div>
+    )
+  }
+
+  let historyArea: React.JSX.Element
+  if (reportsQuery.isLoading) {
+    historyArea = (
+      <div className="history-skeletons" aria-busy="true">
+        <div className="skeleton skeleton-history" />
+        <div className="skeleton skeleton-history" />
+        <div className="skeleton skeleton-history" />
+      </div>
+    )
+  } else if (reportsQuery.isError) {
+    historyArea = (
+      <div className="history-error">
+        <p>{getErrorMessage(reportsQuery.error)}</p>
+        <button type="button" className="btn btn-soft btn-sm" onClick={() => void reportsQuery.refetch()}>
+          <RefreshCcw size={14} aria-hidden="true" />
+          重试
+        </button>
+      </div>
+    )
+  } else {
+    const reports: AiReportSummary[] = reportsQuery.data ?? []
+    historyArea =
+      reports.length === 0 ? (
+        <div className="history-empty">
+          <History size={22} aria-hidden="true" />
+          <p>还没有历史复盘。</p>
+          <span>生成过的复盘会保存在这里，随时可以回来重读。</span>
+        </div>
+      ) : (
+        <ul className="history-list">
+          {reports.map((item) => {
+            const active = activeReport?.id === item.id
+            return (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className={`history-item ${active ? 'is-active' : ''}`}
+                  onClick={() => void openReport(item.id)}
+                  disabled={loadingReportId !== null}
+                  aria-current={active ? 'true' : undefined}
+                >
+                  <div className="history-item-top">
+                    <strong>{formatDateRangeCompact(item.startDate, item.endDate)}</strong>
+                    <span>
+                      {loadingReportId === item.id ? (
+                        '读取中…'
+                      ) : (
+                        formatDateShort(formatDateInput(item.createdAt))
+                      )}
+                    </span>
+                  </div>
+                  <p>{item.summary}</p>
+                  <div className="history-item-meta">
+                    <span>已记录 {formatHours(item.recordedHours * 3_600_000)} h</span>
+                    <span>覆盖率 {formatPercent(item.coverage)}</span>
+                    {item.includeCommitments ? <span>含任务</span> : null}
+                  </div>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )
+  }
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <span className="eyebrow">对话 · AI Review</span>
+          <h1 className="page-title">AI 复盘</h1>
+          <p className="page-subtitle">
+            把时间账本交给 DeepSeek，换一个不评判的视角，看看生活正在往哪里去。
+          </p>
+        </div>
+        {configured ? (
+          <button
+            type="button"
+            className="btn btn-soft"
+            onClick={() => setShowSettings((value) => !value)}
+            aria-expanded={showSettings}
+          >
+            <Settings2 size={16} aria-hidden="true" />
+            {showSettings ? '收起 AI 设置' : 'AI 设置'}
+          </button>
+        ) : null}
+      </header>
+
+      {settingsQuery.isLoading ? (
+        <section className="panel ai-setup-panel" aria-busy="true">
+          <div className="skeleton skeleton-line skeleton-line-short" />
+          <div className="skeleton skeleton-input" />
+        </section>
+      ) : settingsQuery.isError ? (
+        <section className="panel ai-setup-panel" aria-label="AI 设置">
+          <AiSettingsForm />
+        </section>
+      ) : !configured || showSettings ? (
+        <section className="panel ai-setup-panel" aria-labelledby="ai-setup-title">
+          <div className="panel-head">
+            <div>
+              <span className="eyebrow">{configured ? '连接设置' : '第一步 · 连接模型'}</span>
+              <h2 id="ai-setup-title" className="panel-title">
+                {configured ? 'DeepSeek 连接设置' : '先连接 DeepSeek'}
+              </h2>
+            </div>
+            <Sparkles size={19} className="panel-head-icon" aria-hidden="true" />
+          </div>
+          <AiSettingsForm />
+        </section>
+      ) : null}
+
+      <PeriodPicker selection={pickerSelection} />
+
+      <section className="panel ai-generate-panel" aria-labelledby="ai-generate-title">
+        <div className="ai-generate-copy">
+          <span className="eyebrow">生成复盘</span>
+          <h2 id="ai-generate-title" className="panel-title">
+            {selection.label} · {selection.rangeLabel}
+          </h2>
+          <p>
+            AI 会读取这段时间的汇总占比、每天各类活动的时长和记录覆盖率；不会读取单条备注原文。
+          </p>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={includeCommitments}
+              onChange={(event) => setIncludeCommitments(event.target.checked)}
+              disabled={generating}
+            />
+            <span>同时参考我的 Todo / Task / Insight 任务标题、目标日期和完成状态（不含详细说明）</span>
+          </label>
+        </div>
+        <div className="ai-generate-action">
+          <button
+            type="button"
+            className="btn btn-primary btn-lg"
+            onClick={() => void handleGenerate()}
+            disabled={!configured || generating || activeQuery === null}
+          >
+            {generating ? (
+              <Loader2 size={18} className="spin" aria-hidden="true" />
+            ) : (
+              <Sparkles size={18} aria-hidden="true" />
+            )}
+            {generating ? '正在复盘…' : activeReport ? '重新生成复盘' : '生成 AI 复盘'}
+          </button>
+          <span className="generate-hint">
+            {!configured
+              ? '连接 DeepSeek 后即可生成'
+              : activeQuery === null
+                ? '请先调整到有效的日期范围'
+                : '通常需要十几秒，期间可以先做别的事'}
+          </span>
+        </div>
+      </section>
+
+      {generateError ? (
+        <div className="form-error ai-generate-error" role="alert">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>{generateError}</span>
+          {configured && activeQuery ? (
+            <button
+              type="button"
+              className="btn btn-soft btn-xs"
+              onClick={() => void handleGenerate()}
+              disabled={generating}
+            >
+              重试
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {reportIsStale && activeReport ? (
+        <div className="stale-notice" role="status">
+          <CalendarClock size={16} aria-hidden="true" />
+          <span>
+            下面展示的是 {formatDateRangeCompact(activeReport.startDate, activeReport.endDate)} 的复盘；上方已切换为{' '}
+            {selection.rangeLabel}。点击「重新生成复盘」即可分析新的时间段。
+          </span>
+        </div>
+      ) : null}
+
+      <div className="ai-workspace">
+        <div className="ai-main">{reportArea}</div>
+        <aside className="ai-history" aria-labelledby="ai-history-title">
+          <div className="ai-history-head">
+            <div>
+              <span className="eyebrow">回看</span>
+              <h2 id="ai-history-title" className="aside-title">
+                历史复盘
+              </h2>
+            </div>
+            <History size={18} aria-hidden="true" />
+          </div>
+          {historyArea}
+        </aside>
+      </div>
+    </div>
+  )
+}

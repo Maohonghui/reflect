@@ -1,0 +1,70 @@
+# Optional release automation template. The local OAuth login does not have
+# GitHub's `workflow` scope, so this file lives outside `.github/workflows` and
+# is not active yet. The equivalent local publisher is:
+#   scripts\publish-release.ps1
+# To enable this workflow, copy it to `.github/workflows/release.yml` in the
+# GitHub web editor (or push with a credential that has the `workflow` scope).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Windows installer
+        run: npm run dist
+
+      - name: Generate SHA256 checksum
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem release -Filter 'Reflect-Setup-*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Installer was not generated in release/.' }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Set-Content release/SHA256SUMS.txt -Encoding ascii
+          Get-Content release/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $exe = Get-ChildItem release -Filter 'Reflect-Setup-*.exe' | Select-Object -First 1
+          $assets = @($exe.FullName, (Resolve-Path 'release/SHA256SUMS.txt').Path)
+          $notes = "docs/releases/$env:TAG.md"
+          if (-not (Test-Path $notes)) { $notes = 'docs/releases/v1.0.0.md' }
+
+          & gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:TAG already exists; keeping its existing assets untouched."
+            exit 0
+          }
+          & gh release create $env:TAG @assets --title "Reflect $env:TAG" --notes-file $notes --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the GitHub Release failed.' }
