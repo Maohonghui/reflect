@@ -1,8 +1,8 @@
 # 发布与 GitHub 上传操作手册
 
-这份手册记录 Reflect 的发布流程和本机已经做过的配置。目标：**只手动登录一次，之后发布不需要重复输入 GitHub 账号密码。**
+这份手册记录 Reflect 的发布流程和本机已经做过的配置。目标：**只登录一次，之后发布不需要重复输入 GitHub 账号密码。**
 
-## 1. 一次性登录（已完成）
+## 1. 一次性登录（已完成，无需再操作）
 
 本机已经安装：
 
@@ -12,13 +12,12 @@
 在 2026-12-21 已完成 GitHub 设备授权：
 
 - GitHub 账号：`Maohonghui`
-- 登录方式：`gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key`
 - 凭据保存位置：Windows 凭据管理器（`gh` keyring），不是仓库文件，也不是聊天记录
 - 授权范围：`repo`、`read:org`、`gist`
 - `gh` 获得的是可自动刷新的 expiring token；refresh token 约 6 个月有效
-- 已执行 `gh auth setup-git --hostname github.com`，本机 git 访问 GitHub 时由 `gh auth git-credential` 提供凭据
+- 已执行 `gh auth setup-git --hostname github.com`，本机 git 访问 GitHub 时由 `gh auth git-credential` 自动提供凭据，push 不再询问密码
 
-以后新机器或登录失效时，只需要执行一次：
+以后只有在新电脑、或 refresh token 过期/被吊销时，才需要执行一次登录：
 
 ```powershell
 $env:PATH = "C:\Program Files\Git\cmd;C:\Program Files\GitHub CLI;$env:PATH"
@@ -27,37 +26,48 @@ gh auth setup-git --hostname github.com
 gh auth status
 ```
 
-> 本机网络必须经过系统代理才能访问 GitHub。当前系统代理是 `127.0.0.1:7897`；`gh` 和 `git` 不一定自动读取 Windows 系统代理，所以命令前可以设置：
+> **网络说明**：本机 GitHub 可以直接连接；系统代理 `127.0.0.1:7897` 偶尔会重置 GitHub OAuth/API 请求。因此默认不要设置 `HTTPS_PROXY`。如果某天直连不可用，再临时给当前终端设置：
 >
 > ```powershell
 > $env:HTTPS_PROXY = 'http://127.0.0.1:7897'
 > $env:HTTP_PROXY  = 'http://127.0.0.1:7897'
 > ```
 >
-> 发布脚本会自动读取当前用户的系统代理；如果代理端口变化，脚本无需修改。
+> 发布脚本默认直连；需要走系统代理时加 `-UseSystemProxy` 参数即可。
 >
 > 不要将 token 写入脚本、README、`.env` 或仓库中。本机凭据由 Windows 凭据管理器和 `gh` 管理。
 
-## 2. 仓库与远端
+## 2. 仓库与远端（已创建）
 
-默认仓库：`https://github.com/Maohonghui/reflect`
-
-如果仓库还不存在，使用当前已登录的 `gh` 创建：
+- 仓库：`https://github.com/Maohonghui/reflect`
+- 当前可见性：**Private（私有）**，用于安全暂存；需要公开时由你确认后执行：
 
 ```powershell
-$env:HTTPS_PROXY = 'http://127.0.0.1:7897'
-gh repo create Maohonghui/reflect --public --description "A local-first time log, AI weekly review, and action system for honest self-reflection." --source . --remote origin
+gh repo edit Maohonghui/reflect --visibility public --accept-visibility-change-consequences
 ```
 
-如果先以私有方式暂存，把 `--public` 换成 `--private`；确认后再在 GitHub 仓库设置或 `gh repo edit Maohonghui/reflect --visibility public --accept-visibility-change-consequences` 中公开。
+- 远端 `origin`：`https://github.com/Maohonghui/reflect.git`
+- 默认分支：`main`
+- 首次发布提交：`74ab032`（`chore: release Reflect v1.0.0`）
+- 标签：`v1.0.0`，指向发布提交 `74ab032`
 
-查看当前远端：
+查看远端：
 
 ```powershell
 git remote -v
+git status --short --branch
 ```
 
-## 3. 提交前检查
+## 3. 关于 GitHub Actions 工作流
+
+当前本机 OAuth 登录只有 `repo`、`read:org`、`gist`，**没有 `workflow` 权限**。GitHub 会拒绝通过这类 OAuth 凭据推送 `.github/workflows/*.yml`，重新授权流程在本机也不稳定。因此：
+
+- 本机发布不依赖 Actions，已由 `scripts\publish-release.ps1` 完整完成，**以后也不需要为了发布再授权**。
+- 两套工作流模板保留在 `docs/ci-templates/ci.yml` 与 `docs/ci-templates/release.yml`，当前**未启用**。
+- 如果以后想启用它们，不需要重新登录：在浏览器打开 GitHub 仓库网页版，用网页编辑器新建 `.github/workflows/ci.yml` 和 `.github/workflows/release.yml`，粘贴模板内容并提交即可（网页登录状态不需要 `workflow` OAuth scope）。
+- 工作流模板已包含“若同标签 Release 已存在则跳过上传”的保护，不会覆盖本机发布的安装包。
+
+## 4. 提交前检查
 
 ```powershell
 git status --short
@@ -75,52 +85,46 @@ node e2e/verify.mjs
 
 发布包与校验文件通过 GitHub Release 附件分发，不提交进 git 历史。
 
-## 4. 发布新版本（手动流程）
+## 5. 发布新版本（以后只需一条命令）
 
 1. 修改 `package.json` 的 `version`（例如 `1.1.0`）并提交
 2. 更新 `docs/releases/vX.Y.Z.md`
-3. 构建并上传 Release：
+3. 构建并上传 Release（默认直连 GitHub）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.1.0
 ```
 
+如果直连不可用，再改走系统代理（不需要重新登录）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.1.0 -UseSystemProxy
+```
+
 脚本会：
 
-1. 自动检测 Windows 系统代理
+1. 定位已安装的 `gh` 与 `git`
 2. 检查 `gh` 登录状态（不读取或打印 token）
 3. 运行 `npm run typecheck`、`npm test`、`npm run dist`
 4. 生成 `release/SHA256SUMS.txt`
 5. 创建或更新 GitHub Release 并上传 `Reflect-Setup-x.y.z.exe` 与校验文件
 
-只构建、不上传：
+只校验现有安装包、不重新构建也不上传：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -SkipBuild -SkipRelease
 ```
 
-## 5. 推送代码与标签
-
-首次推送：
+## 6. 推送代码与标签（不再需要代理或登录）
 
 ```powershell
-$env:HTTPS_PROXY = 'http://127.0.0.1:7897'
 git push -u origin main
-git push origin v1.0.0
+git push origin v1.1.0
 ```
 
-后续推送：
+由于工作流模板未放在 `.github/workflows/` 下，普通 `git push` 不会再触发 `workflow` scope 限制。发布新版本时推荐顺序：先运行发布脚本上传安装包，再 `git add` / `git commit` / `git tag` / `git push --follow-tags`。
 
-```powershell
-$env:HTTPS_PROXY = 'http://127.0.0.1:7897'
-git push
-```
-
-`v*` 标签推送到 GitHub 后，`.github/workflows/release.yml` 会在 GitHub 托管的 Windows runner 上自动重新构建并发布 Release；`.github/workflows/ci.yml` 会在推送到 `main` 和 Pull Request 时运行类型检查、测试和构建。
-
-> 如果已经用本机脚本上传了同一标签的 Release，之后推送该标签触发的 Actions 会检测到 Release 已存在并跳过上传，不会覆盖本机发布的安装包和校验文件。
-
-## 6. 需要保护的机密
+## 7. 需要保护的机密
 
 | 内容 | 保存位置 | 是否进入仓库 |
 | --- | --- | --- |
@@ -129,10 +133,14 @@ git push
 | 真实用户数据 | `%APPDATA%\Reflect\data\reflect.db` | 否 |
 | 演示数据/截图 | `.e2e-data/`、`docs/screenshots/` | 仅截图进入仓库；隔离测试库不进入 |
 
-如果要在新电脑发布：安装 Git 与 GitHub CLI，执行第 1 节登录，配置网络代理后即可使用同一脚本。
+在新电脑发布：安装 Git 与 GitHub CLI，执行第 1 节登录；如果新网络必须走代理，发布时加 `-UseSystemProxy`。
 
-## 7. 发布记录
+## 8. 发布记录
 
-- 2026-12-21：完成 GitHub 设备授权（账号 `Maohonghui`），配置 git credential helper。
-- 2026-12-21：真实 DeepSeek 最小对话连通性测试通过（未输出明文 Key）。
-- 待补：首次推送 commit、仓库可见性、Release 资产链接（发布后更新本节）。
+- 2026-12-21：GitHub 设备授权完成（账号 `Maohonghui`，`repo` / `read:org` / `gist`），配置 git credential helper，之后由 `gh` 自动刷新凭据。
+- 2026-12-21：真实 DeepSeek 最小对话连通性测试通过（未输出明文 Key，也未生成或保存真实报告）。
+- 2026-12-21：创建 GitHub 仓库 `Maohonghui/reflect`（当前私有），推送 `main` 分支。
+- 2026-12-21：发布 **v1.0.0**：<https://github.com/Maohonghui/reflect/releases/tag/v1.0.0>
+  - `Reflect-Setup-1.0.0.exe`，129,209,166 bytes，SHA-256 `0b8ad2428005108e0ae6d17d28c659fbe5b26fc1e662bfae8854a4a53553de2b`（GitHub 服务端 digest 与本地一致）
+  - `SHA256SUMS.txt` 附件校验一致
+  - 发布提交与标签：`74ab032` / `v1.0.0`

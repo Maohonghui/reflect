@@ -58,8 +58,11 @@ if ($UseSystemProxy -and -not $env:HTTPS_PROXY -and -not $env:https_proxy) {
   }
 }
 
+$ErrorActionPreference = 'Continue'
 & $gh auth status --hostname github.com *> $null
-if ($LASTEXITCODE -ne 0) {
+$authExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($authExit -ne 0) {
   throw 'GitHub CLI is not logged in. Run: gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key'
 }
 
@@ -98,8 +101,11 @@ if (-not (Test-Path $notesFile)) {
 }
 
 Write-Host "Publishing $($exe.Name) to $Repo@$Tag"
+$ErrorActionPreference = 'Continue'
 & $gh release view $Tag --repo $Repo *> $null
-if ($LASTEXITCODE -eq 0) {
+$releaseExists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = 'Stop'
+if ($releaseExists) {
   & $gh release upload $Tag $exe.FullName $checksumFile --repo $Repo --clobber
 } else {
   & $gh release create $Tag $exe.FullName $checksumFile --repo $Repo --title "Reflect $Tag" --notes-file $notesFile
