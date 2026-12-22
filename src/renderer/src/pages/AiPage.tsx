@@ -26,6 +26,7 @@ import type { AiReport, AiReportSummary } from '@shared/types'
 import { AiSettingsForm } from '../components/AiSettingsForm'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState } from '../components/EmptyState'
+import { InsightChat } from '../components/InsightChat'
 import { PeriodPicker, usePeriodSelection } from '../components/PeriodPicker'
 import { useToast } from '../components/Toast'
 import { useTodayKey } from '../hooks/useTodayKey'
@@ -104,6 +105,7 @@ export function AiPage(): React.JSX.Element {
   const activeQuery = selection.query
 
   const [showSettings, setShowSettings] = useState(false)
+  const [view, setView] = useState<'report' | 'chat'>('report')
   const [includeCommitments, setIncludeCommitments] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [generatingLocal, setGeneratingLocal] = useState(false)
@@ -473,7 +475,7 @@ export function AiPage(): React.JSX.Element {
           title="写一份不用联网的周报"
           description={
             isMobile
-              ? '选好时间范围，用「本地规则」生成一份离线周报：看时间占比、找节奏，再带走一两条可以马上开始的小建议。需要 DeepSeek 深入复盘时，在电脑端生成后把同步文件导入手机即可。'
+              ? '选好时间范围，用「本地规则」生成一份离线周报：看时间占比、找节奏，再带走一两条可以马上开始的小建议。你也可以在手机设置里填入自己的 DeepSeek API Key，直接生成深入复盘；Key 由 Android 安全存储加密保存。'
               : '选好时间范围，先用「本地规则」生成一份离线周报：看时间占比、找节奏，再带走一两条可以马上开始的小建议。也可以展开 DeepSeek 设置，让 AI 换一个视角。'
           }
         />
@@ -570,22 +572,55 @@ export function AiPage(): React.JSX.Element {
           <span className="eyebrow">复盘 · Reflection</span>
           <h1 className="page-title">AI 复盘</h1>
           <p className="page-subtitle">
-            {isMobile
-              ? '默认用本地规则离线生成周报；DeepSeek 深入复盘可在电脑端生成，再通过明文同步文件带到手机。'
-              : '默认用本地规则离线生成周报；想换一个更深入的视角时，再让 DeepSeek 读一读你的时间账本。'}
+            {view === 'chat'
+              ? isMobile
+                ? '带着真实的问题来，可以引用你的 Insight。还没配置 Key 时，本地规则助手会离线陪你梳理；配置 DeepSeek 后，手机会直接连接模型。'
+                : '带着真实的问题来，可以引用你的 Insight。还没配置 Key 时由本地规则助手离线回复；配置 DeepSeek 后会自动切换为更自然的深入对话。'
+              : isMobile
+                ? '默认用本地规则离线生成周报；配置自己的 DeepSeek API Key 后，也可以直接在手机上做深入复盘。'
+                : '默认用本地规则离线生成周报；想换一个更深入的视角时，再让 DeepSeek 读一读你的时间账本。'}
           </p>
         </div>
-        <button
-          type="button"
-          className={`btn ${showSettings ? 'btn-primary' : 'btn-soft'}`}
-          onClick={() => setShowSettings((value) => !value)}
-          aria-expanded={showSettings}
-        >
-          <Settings2 size={16} aria-hidden="true" />
-          {showSettings ? '收起 DeepSeek 设置' : configured ? 'DeepSeek 已连接 · 设置' : '配置 DeepSeek（可选）'}
-        </button>
+        {view === 'report' ? (
+          <button
+            type="button"
+            className={`btn ${showSettings ? 'btn-primary' : 'btn-soft'}`}
+            onClick={() => setShowSettings((value) => !value)}
+            aria-expanded={showSettings}
+          >
+            <Settings2 size={16} aria-hidden="true" />
+            {showSettings ? '收起 DeepSeek 设置' : configured ? 'DeepSeek 已连接 · 设置' : '配置 DeepSeek（可选）'}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-soft" onClick={() => setView('report')}>
+            <FileText size={16} aria-hidden="true" />
+            返回复盘报告
+          </button>
+        )}
       </header>
 
+      <div className="ai-section-tabs" role="tablist" aria-label="AI 功能">
+        <button type="button" role="tab" aria-selected={view === 'report'} className={`ai-section-tab ${view === 'report' ? 'is-active' : ''}`} onClick={() => setView('report')}>
+          <FileText size={16} aria-hidden="true" />
+          <span><strong>复盘报告</strong><small>看数据 · 本地周报 / DeepSeek 深度复盘</small></span>
+        </button>
+        <button type="button" role="tab" aria-selected={view === 'chat'} className={`ai-section-tab ${view === 'chat' ? 'is-active' : ''}`} onClick={() => setView('chat')}>
+          <MessageCircle size={16} aria-hidden="true" />
+          <span><strong>Insight 对话</strong><small>聊困惑 · 可引用长期方向 · 支持追问与重新生成</small></span>
+        </button>
+      </div>
+
+      {view === 'chat' ? (
+        <InsightChat
+          configured={configured}
+          isMobile={isMobile}
+          onConfigure={() => {
+            setShowSettings(true)
+            setView('report')
+          }}
+        />
+      ) : (
+        <>
       {showSettings ? (
         <section className="panel ai-setup-panel" aria-labelledby="ai-setup-title">
           <div className="panel-head">
@@ -739,6 +774,8 @@ export function AiPage(): React.JSX.Element {
           if (!deleting) setDeleteTarget(null)
         }}
       />
+        </>
+      )}
     </div>
   )
 }

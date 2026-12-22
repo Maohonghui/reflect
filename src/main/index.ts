@@ -24,6 +24,8 @@ import { AnalyticsService } from './modules/analytics'
 import { CategoryService } from './modules/categories'
 import { CommitmentService } from './modules/commitments'
 import { EntryService } from './modules/entries'
+import { HabitsService } from './modules/habits'
+import { IdeasService } from './modules/ideas'
 import { PreferencesService, type AutoLaunchAdapter } from './modules/preferences'
 import { ReminderScheduler } from './modules/reminders'
 import { SettingsStore } from './modules/settings-store'
@@ -222,6 +224,8 @@ async function bootstrap(): Promise<void> {
   const entries = new EntryService(db, timezone)
   const analytics = new AnalyticsService(db, timezone)
   const commitments = new CommitmentService(db)
+  const habits = new HabitsService(db, Date.now, timezone)
+  const ideas = new IdeasService(db)
   const sync = new SyncService(db, store)
   // Isolated data directories are a development/test hook; never let them change
   // the operating system's login-item settings on first run.
@@ -262,6 +266,8 @@ async function bootstrap(): Promise<void> {
     entries,
     analytics,
     commitments,
+    habits,
+    ideas,
     ai,
     sync,
     prefs,

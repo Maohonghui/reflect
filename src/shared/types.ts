@@ -15,6 +15,7 @@ export type ErrorCode =
   | 'AI_TIMEOUT'
   | 'AI_INVALID_RESPONSE'
   | 'AI_UPSTREAM'
+  | 'AI_ABORTED'
   | 'NO_DATA'
   | 'INTERNAL'
 
@@ -146,11 +147,118 @@ export interface Commitment {
   title: string
   details: string | null
   targetDate: string | null
+  /** Expected effort in minutes (Todo/Task); the DDL of a Task lives in targetDate. */
+  estimatedMinutes: number | null
+  /** Why this matters enough to spend the estimated time on it. */
+  waitReason: string | null
+  /** Task importance from 1 to 10. */
+  importance: number | null
+  /** Latest concrete step the item has advanced to, e.g. “已提交，等待回复”. */
+  currentStage: string | null
+  /** When currentStage last changed. */
+  stageUpdatedAt: number | null
   done: boolean
   completedAt: number | null
   sortOrder: number
   createdAt: number
   updatedAt: number
+}
+
+export interface CommitmentProgress {
+  id: string
+  commitmentId: string
+  text: string
+  createdAt: number
+}
+
+export interface CommitmentProgressResult {
+  commitment: Commitment
+  progress: CommitmentProgress
+}
+
+export type TaskQuadrant = 'q1' | 'q2' | 'q3' | 'q4'
+
+// ── Habits ───────────────────────────────────────────────────────────────────
+
+export interface Habit {
+  id: string
+  name: string
+  color: string
+  icon: string
+  /** ISO weekdays, Monday = 1 … Sunday = 7. */
+  weekdays: number[]
+  archivedAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface HabitCheckin {
+  id: string
+  habitId: string
+  dateKey: string
+  createdAt: number
+}
+
+export interface HabitCheckinResult {
+  habitId: string
+  dateKey: string
+  checked: boolean
+  checkin: HabitCheckin | null
+}
+
+// ── Box (ideas) ──────────────────────────────────────────────────────────────
+
+export interface Idea {
+  id: string
+  content: string
+  tags: string[]
+  pinned: boolean
+  archivedAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+// ── Insight AI chat ──────────────────────────────────────────────────────────
+
+export type ChatRole = 'user' | 'assistant'
+
+export interface AiConversation {
+  id: string
+  title: string
+  contextInsightIds: string[]
+  model: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface AiChatMessage {
+  id: string
+  conversationId: string
+  role: ChatRole
+  content: string
+  model: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface AiConversationSummary extends AiConversation {
+  preview: string
+  messageCount: number
+}
+
+export interface AiConversationDetail {
+  conversation: AiConversation
+  messages: AiChatMessage[]
+}
+
+export interface AiChatReply {
+  conversationId: string
+  stopped: boolean
+}
+
+export interface AiChatDeltaEvent {
+  requestId: string
+  delta: string
 }
 
 // ── AI reflection ────────────────────────────────────────────────────────────
@@ -296,7 +404,16 @@ export interface StoredTimeEntry {
   updatedAt: number
 }
 
-export type SyncEntity = 'category' | 'entry' | 'commitment' | 'report'
+export type SyncEntity =
+  | 'category'
+  | 'entry'
+  | 'commitment'
+  | 'report'
+  | 'habit'
+  | 'habitCheckin'
+  | 'idea'
+  | 'conversation'
+  | 'message'
 
 export interface SyncTombstone {
   entity: SyncEntity
@@ -310,12 +427,18 @@ export interface SyncTombstone {
  */
 export interface SyncPayload {
   format: 'shijian-sync'
-  version: 1
+  version: 1 | 2 | 3
   exportedAt: number
   categories: Category[]
   entries: StoredTimeEntry[]
   commitments: Commitment[]
+  commitmentProgress: CommitmentProgress[]
   reports: AiReport[]
+  habits: Habit[]
+  habitCheckins: HabitCheckin[]
+  ideas: Idea[]
+  conversations: AiConversation[]
+  messages: AiChatMessage[]
   tombstones: SyncTombstone[]
 }
 
@@ -323,7 +446,13 @@ export interface SyncCounts {
   categories: number
   entries: number
   commitments: number
+  commitmentProgress: number
   reports: number
+  habits: number
+  habitCheckins: number
+  ideas: number
+  conversations: number
+  messages: number
   tombstones: number
 }
 

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { NavLink, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   CalendarDays,
@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   ChevronDown,
   Compass,
+  History,
   ListTodo,
+  Milestone,
   Pencil,
   Plus,
   RefreshCcw,
@@ -18,13 +20,15 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import { HORIZON_SEEDS, LIMITS } from '@shared/constants'
-import type { Commitment, Horizon } from '@shared/types'
+import { addDays } from '@shared/date'
+import type { Commitment, CommitmentProgress, Horizon, TaskQuadrant } from '@shared/types'
+import { ActionSystemTabs } from '../components/ActionSystemTabs'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState } from '../components/EmptyState'
 import { useToast } from '../components/Toast'
 import { useTodayKey } from '../hooks/useTodayKey'
 import { getErrorMessage, unwrap } from '../lib/api'
-import { formatDateInput, formatDateShort, formatPercent } from '../lib/format'
+import { formatDateInput, formatDateShort, formatDateTime, formatPercent } from '../lib/format'
 
 const HORIZON_ICONS: Record<string, LucideIcon> = {
   todo: ListTodo,
@@ -54,6 +58,87 @@ function targetBadgeText(item: Commitment, todayKey: string): string {
   if (item.targetDate < todayKey) return `目标日已过 · ${formatDateShort(item.targetDate)}`
   if (item.targetDate === todayKey) return '今天到期'
   return `${formatDateShort(item.targetDate)} 前完成`
+}
+
+const QUADRANTS: Array<{ key: TaskQuadrant; label: string; hint: string }> = [
+  { key: 'q1', label: '重要且紧急', hint: '优先处理，给它留出完整的时间块' },
+  { key: 'q2', label: '重要不紧急', hint: '排进日程，别等它变成救火' },
+  { key: 'q3', label: '紧急不重要', hint: '尽快处理，或看看能否简化、委派' },
+  { key: 'q4', label: '不重要不紧急', hint: '考虑延后、删减，或干脆不做' }
+]
+
+const PROGRESS_SUGGESTIONS = [
+  '已开始处理',
+  '初稿完成',
+  '已提交，等待回复',
+  '等待审批',
+  '等待反馈',
+  '阶段性完成'
+] as const
+
+function taskQuadrant(item: Commitment, todayKey: string): TaskQuadrant | null {
+  if (item.importance === null || item.importance === undefined || !item.targetDate) return null
+  const important = item.importance >= 7
+  const urgent = item.targetDate <= addDays(todayKey, 3)
+  if (important && urgent) return 'q1'
+  if (important && !urgent) return 'q2'
+  if (!important && urgent) return 'q3'
+  return 'q4'
+}
+
+function formatMinutes(minutes: number | null): string {
+  if (minutes === null || minutes === undefined) return '未填写'
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest === 0 ? `${hours} 小时` : `${hours} 小时 ${rest} 分钟`
+}
+
+interface CommitmentDraft {
+  title: string
+  details: string
+  targetDate: string
+  estimatedMinutes: string
+  waitReason: string
+  importance: string
+}
+
+function validateDraft(horizonKey: string, draft: CommitmentDraft): string | null {
+  if (!draft.title) return '标题不能为空。'
+  if (draft.title.length > LIMITS.commitmentTitle) return `标题最多 ${LIMITS.commitmentTitle} 个字。`
+  if (draft.details.length > LIMITS.commitmentDetails) return `补充说明最多 ${LIMITS.commitmentDetails} 个字。`
+  if (horizonKey === 'insight') return null
+  const minutes = Number(draft.estimatedMinutes)
+  if (!draft.estimatedMinutes.trim() || !Number.isInteger(minutes) || minutes < 1 || minutes > LIMITS.estimatedMinutes) {
+    return `请填写预计耗时：1 到 ${LIMITS.estimatedMinutes} 之间的整数分钟。`
+  }
+  if (!draft.waitReason) return '请写一句：为什么现在不立刻做，或为什么值得之后投入。'
+  if (draft.waitReason.length > LIMITS.waitReason) return `「为什么现在不立刻做」最多 ${LIMITS.waitReason} 个字。`
+  if (horizonKey === 'task') {
+    if (!draft.targetDate) return 'Task 需要一个截止日期（DDL）。'
+    const score = Number(draft.importance)
+    if (!draft.importance.trim() || !Number.isInteger(score) || score < 1 || score > 10) return 'Task 的重要度请填写 1 到 10 之间的整数。'
+  }
+  return null
+}
+
+function draftToPayload(horizonKey: string, draft: CommitmentDraft): {
+  title: string
+  details: string | null
+  targetDate: string | null
+  estimatedMinutes: number | null
+  waitReason: string | null
+  importance: number | null
+} {
+  const isInsight = horizonKey === 'insight'
+  return {
+    title: draft.title,
+    details: draft.details.length > 0 ? draft.details : null,
+    targetDate: isInsight ? null : draft.targetDate || null,
+    estimatedMinutes: isInsight ? null : Number(draft.estimatedMinutes),
+    waitReason: isInsight ? null : draft.waitReason,
+    importance: horizonKey === 'task' ? Number(draft.importance) : null
+  }
 }
 
 export function GoalPage(): React.JSX.Element {
@@ -87,12 +172,31 @@ export function GoalPage(): React.JSX.Element {
   const total = items.length
   const doneCount = doneItems.length
   const completionRatio = total > 0 ? doneCount / total : 0
+  const taskQuadrants = useMemo(() => {
+    const map: Record<TaskQuadrant, Commitment[]> = { q1: [], q2: [], q3: [], q4: [] }
+    for (const item of activeItems) {
+      const quadrant = taskQuadrant(item, todayKey)
+      if (quadrant) map[quadrant].push(item)
+    }
+    const order: Record<TaskQuadrant, number> = { q1: 0, q2: 1, q3: 2, q4: 3 }
+    for (const key of Object.keys(map) as TaskQuadrant[]) {
+      map[key].sort((a, b) => order.q1 === order[key] ? (a.targetDate ?? '').localeCompare(b.targetDate ?? '') || (b.importance ?? 0) - (a.importance ?? 0) : (b.importance ?? 0) - (a.importance ?? 0))
+    }
+    return map
+  }, [activeItems, todayKey])
+  const legacyTaskCount = useMemo(
+    () => (horizonKey === 'task' ? activeItems.filter((item) => taskQuadrant(item, todayKey) === null).length : 0),
+    [activeItems, horizonKey, todayKey]
+  )
 
   // Quick-add state
   const titleInputRef = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState('')
   const [targetDate, setTargetDate] = useState('')
+  const [estimatedMinutes, setEstimatedMinutes] = useState('')
+  const [waitReason, setWaitReason] = useState('')
+  const [importance, setImportance] = useState('5')
   const [showDetails, setShowDetails] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
@@ -102,6 +206,9 @@ export function GoalPage(): React.JSX.Element {
   const [editTitle, setEditTitle] = useState('')
   const [editDetails, setEditDetails] = useState('')
   const [editTargetDate, setEditTargetDate] = useState('')
+  const [editEstimatedMinutes, setEditEstimatedMinutes] = useState('')
+  const [editWaitReason, setEditWaitReason] = useState('')
+  const [editImportance, setEditImportance] = useState('5')
   const [savingEdit, setSavingEdit] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
 
@@ -109,6 +216,10 @@ export function GoalPage(): React.JSX.Element {
   const [deleteTarget, setDeleteTarget] = useState<Commitment | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [showDone, setShowDone] = useState(true)
+  // "Advance to a step" progress notes
+  const [progressTargetId, setProgressTargetId] = useState<string | null>(null)
+  const [progressText, setProgressText] = useState('')
+  const [progressError, setProgressError] = useState<string | null>(null)
 
   const toggleMutation = useMutation({
     mutationFn: (variables: { id: string; done: boolean }) =>
@@ -148,6 +259,60 @@ export function GoalPage(): React.JSX.Element {
     }
   })
 
+  const progressQuery = useQuery({
+    queryKey: ['commitment-progress', progressTargetId],
+    queryFn: async () => unwrap(window.reflect.commitments.listProgress(progressTargetId ?? '')),
+    enabled: progressTargetId !== null
+  })
+
+  const addProgressMutation = useMutation({
+    mutationFn: (variables: { id: string; text: string }) =>
+      unwrap(window.reflect.commitments.addProgress(variables.id, { text: variables.text })),
+    onSuccess: (result, variables) => {
+      queryClient.setQueryData<Commitment[]>(['commitments', horizonKey], (old) =>
+        old?.map((item) => (item.id === result.commitment.id ? result.commitment : item))
+      )
+      queryClient.setQueryData<CommitmentProgress[]>(
+        ['commitment-progress', variables.id],
+        (old) => [...(old ?? []), result.progress]
+      )
+      setProgressText('')
+      setProgressError(null)
+      toast(`已记录这一步：${result.progress.text}`)
+    },
+    onError: (error) => {
+      setProgressError(getErrorMessage(error))
+    }
+  })
+
+  const toggleProgressPanel = (id: string): void => {
+    setProgressTargetId((current) => (current === id ? null : id))
+    setProgressText('')
+    setProgressError(null)
+  }
+
+  const handleAddProgress = async (
+    event: FormEvent,
+    item: Commitment
+  ): Promise<void> => {
+    event.preventDefault()
+    const text = progressText.trim()
+    if (!text) {
+      setProgressError('请先写下推进到了哪一步。')
+      return
+    }
+    if (text.length > LIMITS.progressText) {
+      setProgressError(`一步最多写 ${LIMITS.progressText} 个字，简短具体就好。`)
+      return
+    }
+    setProgressError(null)
+    try {
+      await addProgressMutation.mutateAsync({ id: item.id, text })
+    } catch {
+      // onError already surfaces the message inline next to the input.
+    }
+  }
+
   const handleCreate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     if (creating || !horizon) return
@@ -159,12 +324,17 @@ export function GoalPage(): React.JSX.Element {
       titleInputRef.current?.focus()
       return
     }
-    if (trimmedTitle.length > LIMITS.commitmentTitle) {
-      setCreateError(`标题最多 ${LIMITS.commitmentTitle} 个字，试着把它写得更短一点。`)
-      return
+    const draft: CommitmentDraft = {
+      title: trimmedTitle,
+      details: trimmedDetails,
+      targetDate,
+      estimatedMinutes: estimatedMinutes.trim(),
+      waitReason: waitReason.trim(),
+      importance: importance.trim()
     }
-    if (trimmedDetails.length > LIMITS.commitmentDetails) {
-      setCreateError(`补充说明最多 ${LIMITS.commitmentDetails} 个字。`)
+    const invalid = validateDraft(horizon.key, draft)
+    if (invalid) {
+      setCreateError(invalid)
       return
     }
     setCreating(true)
@@ -172,15 +342,16 @@ export function GoalPage(): React.JSX.Element {
       await unwrap(
         window.reflect.commitments.create({
           horizonKey: horizon.key,
-          title: trimmedTitle,
-          details: trimmedDetails.length > 0 ? trimmedDetails : null,
-          targetDate: targetDate || null
+          ...draftToPayload(horizon.key, draft)
         })
       )
       await queryClient.invalidateQueries({ queryKey: ['commitments', horizonKey] })
       setTitle('')
       setDetails('')
       setTargetDate('')
+      setEstimatedMinutes('')
+      setWaitReason('')
+      setImportance('5')
       setShowDetails(false)
       setCreateError(null)
       toast('已经写下来了，一步一步来。')
@@ -197,6 +368,9 @@ export function GoalPage(): React.JSX.Element {
     setEditTitle(item.title)
     setEditDetails(item.details ?? '')
     setEditTargetDate(item.targetDate ?? '')
+    setEditEstimatedMinutes(item.estimatedMinutes !== null ? String(item.estimatedMinutes) : '')
+    setEditWaitReason(item.waitReason ?? '')
+    setEditImportance(item.importance !== null ? String(item.importance) : '5')
     setEditError(null)
   }
 
@@ -216,21 +390,24 @@ export function GoalPage(): React.JSX.Element {
       setEditError('标题不能为空。')
       return
     }
-    if (trimmedTitle.length > LIMITS.commitmentTitle) {
-      setEditError(`标题最多 ${LIMITS.commitmentTitle} 个字。`)
-      return
+    const draft: CommitmentDraft = {
+      title: trimmedTitle,
+      details: trimmedDetails,
+      targetDate: editTargetDate,
+      estimatedMinutes: editEstimatedMinutes.trim(),
+      waitReason: editWaitReason.trim(),
+      importance: editImportance.trim()
     }
-    if (trimmedDetails.length > LIMITS.commitmentDetails) {
-      setEditError(`补充说明最多 ${LIMITS.commitmentDetails} 个字。`)
+    const invalid = validateDraft(item.horizonKey, draft)
+    if (invalid) {
+      setEditError(invalid)
       return
     }
     setSavingEdit(true)
     try {
       await unwrap(
         window.reflect.commitments.update(item.id, {
-          title: trimmedTitle,
-          details: trimmedDetails.length > 0 ? trimmedDetails : null,
-          targetDate: editTargetDate || null
+          ...draftToPayload(item.horizonKey, draft)
         })
       )
       await queryClient.invalidateQueries({ queryKey: ['commitments', horizonKey] })
@@ -250,6 +427,7 @@ export function GoalPage(): React.JSX.Element {
       await unwrap(window.reflect.commitments.remove(deleteTarget.id))
       await queryClient.invalidateQueries({ queryKey: ['commitments', horizonKey] })
       if (editingId === deleteTarget.id) setEditingId(null)
+      if (progressTargetId === deleteTarget.id) setProgressTargetId(null)
       setDeleteTarget(null)
       toast('任务已删除。')
     } catch (error) {
@@ -283,19 +461,77 @@ export function GoalPage(): React.JSX.Element {
               />
             </div>
             <div className="goal-edit-grid">
-              <div className="field">
-                <label className="field-label" htmlFor={`edit-date-${item.id}`}>
-                  目标日期（可选）
-                </label>
-                <input
-                  id={`edit-date-${item.id}`}
-                  className="input"
-                  type="date"
-                  value={editTargetDate}
-                  onChange={(event) => setEditTargetDate(event.target.value)}
-                  disabled={savingEdit}
-                />
-              </div>
+              {item.horizonKey !== 'insight' ? (
+                <div className="field">
+                  <label className="field-label" htmlFor={`edit-date-${item.id}`}>
+                    {item.horizonKey === 'task' ? '截止日期 DDL（必填）' : '目标日期（可选）'}
+                  </label>
+                  <input
+                    id={`edit-date-${item.id}`}
+                    className="input"
+                    type="date"
+                    value={editTargetDate}
+                    onChange={(event) => setEditTargetDate(event.target.value)}
+                    disabled={savingEdit}
+                    required={item.horizonKey === 'task'}
+                  />
+                </div>
+              ) : null}
+              {item.horizonKey !== 'insight' ? (
+                <div className="field">
+                  <label className="field-label" htmlFor={`edit-minutes-${item.id}`}>
+                    预计耗时（分钟，必填）
+                  </label>
+                  <input
+                    id={`edit-minutes-${item.id}`}
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={LIMITS.estimatedMinutes}
+                    step={1}
+                    value={editEstimatedMinutes}
+                    onChange={(event) => setEditEstimatedMinutes(event.target.value)}
+                    disabled={savingEdit}
+                    required
+                  />
+                </div>
+              ) : null}
+              {item.horizonKey === 'task' ? (
+                <div className="field">
+                  <label className="field-label" htmlFor={`edit-importance-${item.id}`}>
+                    重要度（1–10，必填）
+                  </label>
+                  <input
+                    id={`edit-importance-${item.id}`}
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={editImportance}
+                    onChange={(event) => setEditImportance(event.target.value)}
+                    disabled={savingEdit}
+                    required
+                  />
+                </div>
+              ) : null}
+              {item.horizonKey !== 'insight' ? (
+                <div className="field goal-edit-reason">
+                  <label className="field-label" htmlFor={`edit-reason-${item.id}`}>
+                    为什么现在不立刻做 / 为什么值得之后投入（必填）
+                  </label>
+                  <input
+                    id={`edit-reason-${item.id}`}
+                    className="input"
+                    type="text"
+                    value={editWaitReason}
+                    maxLength={LIMITS.waitReason}
+                    onChange={(event) => setEditWaitReason(event.target.value)}
+                    disabled={savingEdit}
+                    required
+                  />
+                </div>
+              ) : null}
               <div className="field goal-edit-details">
                 <label className="field-label" htmlFor={`edit-details-${item.id}`}>
                   补充说明（可选）
@@ -350,7 +586,22 @@ export function GoalPage(): React.JSX.Element {
         <div className="goal-body">
           <p className="goal-title">{item.title}</p>
           {item.details ? <p className="goal-details">{item.details}</p> : null}
+          {item.waitReason ? <p className="goal-reason"><span>为什么现在不立刻做</span>{item.waitReason}</p> : null}
           <div className="goal-meta">
+            {item.horizonKey !== 'insight' && item.estimatedMinutes !== null ? (
+              <span className="goal-effort">预计耗时 {formatMinutes(item.estimatedMinutes)}</span>
+            ) : null}
+            {item.horizonKey === 'task' && item.importance !== null ? (
+              <span className="goal-importance">重要度 {item.importance}/10</span>
+            ) : null}
+            {item.horizonKey === 'task' ? (
+              (() => {
+                const quadrant = taskQuadrant(item, todayKey)
+                if (!quadrant) return <span className="goal-quadrant-tag">待补齐 DDL 与重要度</span>
+                const meta = QUADRANTS.find((entry) => entry.key === quadrant)
+                return <span className={`goal-quadrant-tag is-${quadrant}`}>{meta?.label}</span>
+              })()
+            ) : null}
             {item.done ? (
               <span className="goal-done-tag">
                 <CheckCircle2 size={13} aria-hidden="true" />
@@ -363,10 +614,133 @@ export function GoalPage(): React.JSX.Element {
                 <CalendarDays size={13} aria-hidden="true" />
                 {targetBadgeText(item, todayKey)}
               </span>
-            ) : (
+            ) : item.horizonKey === 'task' ? null : item.horizonKey === 'todo' ? (
               <span className="goal-no-date">没有截止日期，按自己的节奏来</span>
-            )}
+            ) : null}
           </div>
+          {item.currentStage ? (
+            <div className="goal-stage" aria-label="当前进度">
+              <div className="goal-stage-head">
+                <span className="goal-stage-label">
+                  <Milestone size={13} aria-hidden="true" />
+                  当前进度
+                </span>
+                {item.stageUpdatedAt ? (
+                  <time className="goal-stage-time" dateTime={new Date(item.stageUpdatedAt).toISOString()}>
+                    {formatDateTime(item.stageUpdatedAt)} 更新
+                  </time>
+                ) : null}
+              </div>
+              <p className="goal-stage-text">{item.currentStage}</p>
+            </div>
+          ) : null}
+          <div className="goal-progress-tools">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm goal-progress-toggle"
+              aria-expanded={progressTargetId === item.id}
+              aria-controls={`goal-progress-${item.id}`}
+              onClick={() => toggleProgressPanel(item.id)}
+            >
+              <Milestone size={14} aria-hidden="true" />
+              推进到某一步
+            </button>
+            <span className="goal-progress-hint">
+              {item.currentStage ? '每一步都算数，随时更新' : '还没记录进度，写下现在停在哪'}
+            </span>
+          </div>
+          {progressTargetId === item.id ? (
+            <div id={`goal-progress-${item.id}`} className="goal-progress-panel">
+              <form
+                className="goal-progress-form"
+                onSubmit={(event) => void handleAddProgress(event, item)}
+                noValidate
+              >
+                <label className="field-label" htmlFor={`goal-progress-input-${item.id}`}>
+                  现在推进到了哪一步？
+                </label>
+                <div className="goal-progress-input-row">
+                  <input
+                    id={`goal-progress-input-${item.id}`}
+                    className="input"
+                    type="text"
+                    value={progressText}
+                    maxLength={LIMITS.progressText}
+                    placeholder="例如：已提交报告，正在等待编辑回复"
+                    onChange={(event) => {
+                      setProgressText(event.target.value)
+                      if (progressError) setProgressError(null)
+                    }}
+                    disabled={addProgressMutation.isPending}
+                    autoComplete="off"
+                    data-autofocus=""
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm goal-progress-submit"
+                    disabled={addProgressMutation.isPending || progressText.trim().length === 0}
+                  >
+                    {addProgressMutation.isPending ? '记录中…' : '记录这一步'}
+                  </button>
+                </div>
+                <div className="goal-progress-suggestions" aria-label="常用进度短语">
+                  {PROGRESS_SUGGESTIONS.map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      className={`goal-progress-chip ${progressText === suggestion ? 'is-selected' : ''}`}
+                      onClick={() => {
+                        setProgressText(suggestion)
+                        setProgressError(null)
+                      }}
+                      disabled={addProgressMutation.isPending}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+                {progressError ? (
+                  <p className="field-error" role="alert">
+                    <TriangleAlert size={14} aria-hidden="true" />
+                    {progressError}
+                  </p>
+                ) : null}
+                <p className="goal-progress-tip">
+                  可以点上面的短语，也可以自己写具体在等谁、等什么。每次推进都会留下时间记录。
+                </p>
+              </form>
+              <div className="goal-progress-history">
+                <div className="goal-progress-history-head">
+                  <History size={14} aria-hidden="true" />
+                  <span>推进记录</span>
+                  <span className="count-badge">{progressQuery.data?.length ?? '…'}</span>
+                </div>
+                {progressQuery.isLoading ? (
+                  <p className="goal-progress-history-empty">正在读取记录…</p>
+                ) : progressQuery.isError ? (
+                  <p className="field-error" role="alert">{getErrorMessage(progressQuery.error)}</p>
+                ) : (progressQuery.data ?? []).length === 0 ? (
+                  <p className="goal-progress-history-empty">
+                    还没有历史记录。写下第一条，让未来的自己知道这一步何时发生。
+                  </p>
+                ) : (
+                  <ol className="goal-progress-history-list">
+                    {[...(progressQuery.data ?? [])].reverse().map((progress) => (
+                      <li key={progress.id}>
+                        <span className="goal-progress-dot" aria-hidden="true" />
+                        <div>
+                          <p>{progress.text}</p>
+                          <time dateTime={new Date(progress.createdAt).toISOString()}>
+                            {formatDateTime(progress.createdAt)}
+                          </time>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </div>
+          ) : null}
         </div>
         <div className="goal-actions">
           <button
@@ -516,20 +890,7 @@ export function GoalPage(): React.JSX.Element {
 
   return (
     <div className="page goal-page" style={horizonStyle}>
-      <nav className="goal-horizon-tabs" aria-label="切换行动系统">
-        {horizons.map((item) => (
-          <NavLink
-            key={item.key}
-            to={`/goals/${item.key}`}
-            className={`goal-horizon-tab ${item.key === horizonKey ? 'is-active' : ''}`}
-            style={{ '--tab-color': item.color } as CSSProperties}
-          >
-            <span className="goal-horizon-dot" aria-hidden="true" />
-            <strong>{item.name}</strong>
-            <small>{item.zhName}</small>
-          </NavLink>
-        ))}
-      </nav>
+      <ActionSystemTabs active={`/goals/${horizonKey}`} />
       <header className="goal-head">
         <div className="goal-head-icon" aria-hidden="true">
           <Icon size={28} strokeWidth={1.7} />
@@ -585,6 +946,56 @@ export function GoalPage(): React.JSX.Element {
         </div>
       </section>
 
+      {horizon.key === 'task' && activeItems.length > 0 ? (
+        <section className="task-matrix-section" aria-label="Task 四象限矩阵">
+          <div className="task-matrix-head">
+            <div>
+              <span className="eyebrow">轻重缓急 · Eisenhower Matrix</span>
+              <h2>先看象限，再决定先做哪一件</h2>
+              <p>重要度 7–10 视为重要；截止日期在 3 天内或已逾期视为紧急。下面的卡片随你的编辑实时归位。</p>
+            </div>
+            <span className="task-matrix-rule">重要 ≥ 7 分 · 紧急 ≤ 3 天</span>
+          </div>
+          <div className="task-matrix">
+            {QUADRANTS.map((quadrant, index) => {
+              const items = taskQuadrants[quadrant.key]
+              return (
+                <article key={quadrant.key} className={`task-quadrant is-${quadrant.key}`}>
+                  <header>
+                    <div>
+                      <span className="task-quadrant-index">0{index + 1}</span>
+                      <h3>{quadrant.label}</h3>
+                    </div>
+                    <span className="task-quadrant-count">{items.length}</span>
+                  </header>
+                  <p className="task-quadrant-hint">{quadrant.hint}</p>
+                  {items.length > 0 ? (
+                    <ul className="task-quadrant-list">
+                      {items.map((item) => (
+                        <li key={item.id}>
+                          <strong>{item.title}</strong>
+                          <span>
+                            {item.targetDate ? formatDateShort(item.targetDate) : '未设 DDL'}
+                            {item.importance !== null ? ` · 重要度 ${item.importance}` : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="task-quadrant-empty">这一象限暂时空着。</p>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+          {legacyTaskCount > 0 ? (
+            <p className="task-matrix-legacy">
+              还有 {legacyTaskCount} 项任务缺少 DDL 或重要度，点编辑补齐后会自动进入象限。
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       <section className="panel goal-add-panel" aria-labelledby="goal-add-title">
         <form className="goal-add-form" onSubmit={(event) => void handleCreate(event)} noValidate>
           <label id="goal-add-title" className="field-label goal-add-label" htmlFor="goal-new-title">
@@ -612,19 +1023,21 @@ export function GoalPage(): React.JSX.Element {
             </button>
           </div>
           <div className="goal-add-options">
-            <label className="date-field goal-add-date">
-              <span>
-                <CalendarDays size={14} aria-hidden="true" />
-                目标日期（可选）
-              </span>
-              <input
-                type="date"
-                aria-label="新任务目标日期"
-                value={targetDate}
-                onChange={(event) => setTargetDate(event.target.value)}
-                disabled={creating}
-              />
-            </label>
+            {horizon.key !== 'insight' ? (
+              <label className="date-field goal-add-date">
+                <span>
+                  <CalendarDays size={14} aria-hidden="true" />
+                  {horizon.key === 'task' ? '截止日期 DDL（必填）' : '目标日期（可选）'}
+                </span>
+                <input
+                  type="date"
+                  aria-label={horizon.key === 'task' ? '新任务截止日期 DDL' : '新任务目标日期'}
+                  value={targetDate}
+                  onChange={(event) => setTargetDate(event.target.value)}
+                  disabled={creating}
+                />
+              </label>
+            ) : null}
             <button
               type="button"
               className="goal-detail-toggle"
@@ -636,6 +1049,62 @@ export function GoalPage(): React.JSX.Element {
               <ChevronDown size={14} className={showDetails ? 'chevron-up' : ''} aria-hidden="true" />
             </button>
           </div>
+          {horizon.key !== 'insight' ? (
+            <div className="goal-priority-grid">
+              <div className="field">
+                <label className="field-label" htmlFor="goal-new-minutes">
+                  预计耗时（分钟，必填）
+                </label>
+                <input
+                  id="goal-new-minutes"
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={LIMITS.estimatedMinutes}
+                  step={1}
+                  value={estimatedMinutes}
+                  onChange={(event) => setEstimatedMinutes(event.target.value)}
+                  placeholder="例如 45"
+                  disabled={creating}
+                />
+                <span className="goal-field-hint">Todo 的预期完成时间按预计耗时记录；不要把它和 DDL 混在一起。</span>
+              </div>
+              {horizon.key === 'task' ? (
+                <div className="field">
+                  <label className="field-label" htmlFor="goal-new-importance">
+                    重要度（1–10，必填）
+                  </label>
+                  <input
+                    id="goal-new-importance"
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={importance}
+                    onChange={(event) => setImportance(event.target.value)}
+                    disabled={creating}
+                  />
+                  <span className="goal-field-hint">7–10 视为重要；DDL 在 3 天内或已逾期视为紧急，两者决定四象限。</span>
+                </div>
+              ) : null}
+              <div className="field goal-priority-reason">
+                <label className="field-label" htmlFor="goal-new-reason">
+                  为什么现在不立刻做 / 为什么值得之后投入（必填）
+                </label>
+                <input
+                  id="goal-new-reason"
+                  className="input"
+                  type="text"
+                  value={waitReason}
+                  maxLength={LIMITS.waitReason}
+                  onChange={(event) => setWaitReason(event.target.value)}
+                  placeholder="例如：现在在上班，午休 15 分钟就能做完；或：值得周末留出整块时间投入"
+                  disabled={creating}
+                />
+              </div>
+            </div>
+          ) : null}
           {showDetails ? (
             <div id="goal-new-details-field" className="field goal-add-details">
               <label className="sr-only" htmlFor="goal-new-details">

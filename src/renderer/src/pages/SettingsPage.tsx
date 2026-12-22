@@ -176,8 +176,9 @@ export function SettingsPage(): React.JSX.Element {
             <div>
               <strong>手机端数据保存在本机</strong>
               <small>
-                时间记录、词条、Todo / Task / Insight 与本地规则周报都保存在这个 App
-                的私有存储中。卸载 App 或清除应用数据会删除它们，记得先导出明文同步文件备份。
+                时间记录、词条、Todo / Task / Insight、习惯与打卡、灵感箱、本地规则周报和
+                Insight 对话都保存在这个 App 的私有存储中。卸载 App 或清除应用数据会删除它们，
+                记得先导出明文同步文件备份。
               </small>
             </div>
           </div>
@@ -186,10 +187,11 @@ export function SettingsPage(): React.JSX.Element {
               <Sparkles size={17} />
             </span>
             <div>
-              <strong>离线规则周报，不含 DeepSeek 密钥</strong>
+              <strong>本地规则离线可用，DeepSeek 也可以直接连接</strong>
               <small>
-                手机端「AI 复盘」使用内置规则生成本地周报，不保存 DeepSeek API Key。需要 DeepSeek
-                分析时，请在电脑端生成，报告会随明文同步文件一起出现在手机的历史复盘里。
+                不填 Key 时，手机端用内置规则离线生成周报、回复 Insight 对话。填入自己的 DeepSeek API Key
+                后，也可直接在手机上调用 DeepSeek；Key 由 Android Keystore 加密保存，不写入同步文件。
+                电脑端生成的复盘也会随明文同步文件带到手机。
               </small>
             </div>
           </div>
@@ -396,7 +398,7 @@ export function SettingsPage(): React.JSX.Element {
                   <strong>本机优先，同步由你决定</strong>
                   <p>
                     {isMobile
-                      ? '手机端的数据保存在本机 App 私有存储中，刷新页面不会丢失；卸载 App 或清除应用数据会删除它们。使用同步与备份里的导出/导入，通过网盘明文 JSON 文件与电脑互传。'
+                      ? '手机端的数据保存在本机 App 私有存储中，关闭再打开不会丢失；卸载 App 或清除应用数据会删除它们。使用同步与备份里的导出/导入，通过网盘明文 JSON 文件与电脑互传。'
                       : '时间记录、词条和 Todo / Task / Insight 默认保存在这台电脑上。开启同步后，才会把用户数据以未加密的明文 JSON 写入你选择的网盘目录。'}
                   </p>
                 </div>
@@ -409,8 +411,8 @@ export function SettingsPage(): React.JSX.Element {
                   <strong>DeepSeek 只在你主动点击时联网</strong>
                   <p>
                     {isMobile
-                      ? '手机端只生成离线本地规则周报，不发起 AI 网络请求，也不保存 API Key。电脑端生成的 DeepSeek 报告会以只读内容保存在同步文件里，可随文件导入手机回看。'
-                      : '本地规则周报全程不联网。使用 DeepSeek 复盘时，仅将所选区间的统计快照发送给你配置的接口；单条备注不会上传，任务仅在勾选后以标题、目标日期和完成状态参与分析。API Key 不会写入同步文件。'}
+                       ? '本地规则周报与本地 Insight 助手全程不联网。手机端填入自己的 DeepSeek API Key 后，也可在点击生成或发送时直接调用 DeepSeek；Key 由 Android Keystore 加密保存，不写入同步文件。DeepSeek 仅接收统计快照、你输入的消息、所选对话历史和明确引用的长期方向。'
+                       : '本地规则周报与本地 Insight 助手全程不联网。使用 DeepSeek 复盘或对话时，仅发送统计快照、你输入的消息、所选对话历史和明确引用的长期方向；专项备注不上传。API Key 不会写入同步文件。'}
                   </p>
                 </div>
               </li>

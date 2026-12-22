@@ -4,8 +4,10 @@ import { HashRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation } fro
 import {
   Clock,
   Compass,
+  Lightbulb,
   ListTodo,
   PieChart,
+  Repeat2,
   Settings,
   Sparkles,
   Target,
@@ -16,10 +18,13 @@ import type { Horizon } from '@shared/types'
 import { unwrap } from './lib/api'
 import { ToastProvider } from './components/Toast'
 import { ReminderProvider } from './components/ReminderProvider'
+import { ShortcutProvider } from './components/ShortcutProvider'
 import { TimePage } from './pages/TimePage'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { AiPage } from './pages/AiPage'
 import { GoalPage } from './pages/GoalPage'
+import { HabitsPage } from './pages/HabitsPage'
+import { BoxPage } from './pages/BoxPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 
@@ -77,6 +82,10 @@ function AppShell(): React.JSX.Element {
     { to: '/goals/todo', label: '行动', Icon: ListTodo },
     { to: '/settings', label: '设置', Icon: Settings }
   ] as const
+  const extraActionNav = [
+    { to: '/habits', name: 'Habits', zhName: '习惯系统', color: '#B36A8E', Icon: Repeat2 },
+    { to: '/box', name: 'Box', zhName: '灵感箱', color: '#D7A33D', Icon: Lightbulb }
+  ] as const
 
   return (
     <div className="app-shell">
@@ -127,9 +136,32 @@ function AppShell(): React.JSX.Element {
               </NavLink>
             )
           })}
+          {extraActionNav.map(({ to, name, zhName, color, Icon }) => (
+            <NavLink
+              key={to}
+              to={to}
+              className={({ isActive }) => `nav-item nav-item-goal ${isActive ? 'is-active' : ''}`}
+            >
+              <span
+                className="nav-goal-icon"
+                style={{ color, background: `${color}26` }}
+                aria-hidden="true"
+              >
+                <Icon size={16} strokeWidth={1.9} />
+              </span>
+              <span className="nav-goal-copy">
+                <span className="nav-goal-name">{name}</span>
+                <span className="nav-goal-zh">{zhName}</span>
+              </span>
+            </NavLink>
+          ))}
         </nav>
 
         <div className="side-foot">
+          <p className="side-hotkey-hint">
+            <span>桌面快捷键</span>
+            按按钮右上角的组合键即可触发
+          </p>
           <div className="side-quote">
             <span className="side-quote-mark" aria-hidden="true">
               “
@@ -160,9 +192,9 @@ function AppShell(): React.JSX.Element {
 
       <nav className="mobile-tabbar" aria-label="移动端主导航">
         {mobileNav.map(({ to, label, Icon }) => {
-          const isGoals = to.startsWith('/goals')
-          const active = isGoals
-            ? location.pathname.startsWith('/goals')
+          const isAction = to === '/goals/todo'
+          const active = isAction
+            ? location.pathname.startsWith('/goals') || location.pathname === '/habits' || location.pathname === '/box'
             : location.pathname === to
           return (
             <NavLink
@@ -199,19 +231,23 @@ export default function App(): React.JSX.Element {
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <HashRouter>
-          <ReminderProvider>
-            <Routes>
-              <Route element={<AppShell />}>
-                <Route index element={<Navigate to="/time" replace />} />
-                <Route path="time" element={<TimePage />} />
-                <Route path="analytics" element={<AnalyticsPage />} />
-                <Route path="ai" element={<AiPage />} />
-                <Route path="goals/:horizonKey" element={<GoalPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="*" element={<NotFoundPage />} />
-              </Route>
-            </Routes>
-          </ReminderProvider>
+          <ShortcutProvider>
+            <ReminderProvider>
+              <Routes>
+                <Route element={<AppShell />}>
+                  <Route index element={<Navigate to="/time" replace />} />
+                  <Route path="time" element={<TimePage />} />
+                  <Route path="analytics" element={<AnalyticsPage />} />
+                  <Route path="ai" element={<AiPage />} />
+                  <Route path="goals/:horizonKey" element={<GoalPage />} />
+                  <Route path="habits" element={<HabitsPage />} />
+                  <Route path="box" element={<BoxPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Route>
+              </Routes>
+            </ReminderProvider>
+          </ShortcutProvider>
         </HashRouter>
       </ToastProvider>
     </QueryClientProvider>

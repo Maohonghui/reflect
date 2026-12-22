@@ -67,8 +67,15 @@ describe('database migrations', () => {
       { key: 'insight', name: 'Insight', zh_name: '长期方向' }
     ])
     const versions = db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>
-    expect(versions).toEqual([{ version: 1 }, { version: 2 }])
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
+    const progressColumns = db.prepare('PRAGMA table_info(commitment_progress)').all() as Array<{ name: string }>
+    expect(progressColumns.map((column) => column.name)).toEqual([
+      'id',
+      'commitment_id',
+      'text',
+      'created_at'
+    ])
   })
 
   it('enforces schema-level constraints', () => {
@@ -97,7 +104,7 @@ describe('database migrations', () => {
 
       let tick = 0
       const bad: Migration = {
-        version: 3,
+        version: 5,
         name: 'failing-migration',
         up(handle) {
           handle.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)').run('partial', 'yes', nowMs)
@@ -108,13 +115,15 @@ describe('database migrations', () => {
       const check = new DatabaseSync(path)
       expect(check.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toEqual([
         { version: 1 },
-        { version: 2 }
+        { version: 2 },
+        { version: 3 },
+        { version: 4 }
       ])
       expect(check.prepare('SELECT value FROM app_settings WHERE key = ?').get('partial')).toBeUndefined()
       check.close()
 
       const good: Migration = {
-        version: 3,
+        version: 5,
         name: 'add-second-table',
         up(handle) {
           handle.exec('CREATE TABLE custom_note (id TEXT PRIMARY KEY)')
@@ -126,7 +135,9 @@ describe('database migrations', () => {
       expect(verified.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all()).toEqual([
         { version: 1, name: 'initial-schema-and-seeds' },
         { version: 2, name: 'sync-tombstones' },
-        { version: 3, name: 'add-second-table' }
+        { version: 3, name: 'planning-chat-habits-box' },
+        { version: 4, name: 'commitment-progress' },
+        { version: 5, name: 'add-second-table' }
       ])
       expect(verified.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'custom_note'").get()).toEqual({
         name: 'custom_note'
@@ -138,7 +149,7 @@ describe('database migrations', () => {
   })
 
   it('exposes schema registry metadata', () => {
-    expect(migrations.map((migration) => migration.version)).toEqual([1, 2])
+    expect(migrations.map((migration) => migration.version)).toEqual([1, 2, 3, 4])
   })
 })
 
@@ -446,23 +457,62 @@ describe('CommitmentService', () => {
 
   it('creates commitments independently per horizon and trims titles', () => {
     nowMs = 1000
-    const todo = service.create({ horizonKey: 'todo', title: '  整理房间  ', details: '  先收书桌  ', targetDate: '2026-12-24' })
+    const todo = service.create({
+      horizonKey: 'todo',
+      title: '  整理房间  ',
+      details: '  先收书桌  ',
+      targetDate: '2026-12-24',
+      estimatedMinutes: 30,
+      waitReason: '  房间清爽，心也会静下来  '
+    })
     nowMs = 2000
-    const task = service.create({ horizonKey: 'task', title: '完成项目', details: null, targetDate: null })
+    const task = service.create({
+      horizonKey: 'task',
+      title: '完成项目',
+      details: null,
+      targetDate: '2026-12-26',
+      estimatedMinutes: 120,
+      waitReason: '这是本月最重要的交付',
+      importance: 9
+    })
     nowMs = 3000
-    const insight = service.create({ horizonKey: 'insight', title: '早睡' })
+    const insight = service.create({
+      horizonKey: 'insight',
+      title: '早睡',
+      estimatedMinutes: 60,
+      waitReason: '长期方向不应保存 Todo/Task 字段',
+      importance: 10
+    })
     expect(todo).toMatchObject({
       horizonKey: 'todo',
       title: '整理房间',
       details: '先收书桌',
       targetDate: '2026-12-24',
+      estimatedMinutes: 30,
+      waitReason: '房间清爽，心也会静下来',
+      importance: null,
       done: false,
       completedAt: null,
       createdAt: 1000,
       updatedAt: 1000
     })
-    expect(task).toMatchObject({ details: null, targetDate: null, done: false, completedAt: null })
-    expect(insight).toMatchObject({ horizonKey: 'insight', details: null, targetDate: null })
+    expect(task).toMatchObject({
+      details: null,
+      targetDate: '2026-12-26',
+      estimatedMinutes: 120,
+      waitReason: '这是本月最重要的交付',
+      importance: 9,
+      done: false,
+      completedAt: null
+    })
+    expect(insight).toMatchObject({
+      horizonKey: 'insight',
+      details: null,
+      targetDate: null,
+      estimatedMinutes: null,
+      waitReason: null,
+      importance: null
+    })
     expect(service.list('todo').map((item) => item.id)).toEqual([todo.id])
     expect(service.list('task').map((item) => item.id)).toEqual([task.id])
     expect(service.list('insight').map((item) => item.id)).toEqual([insight.id])
@@ -470,11 +520,12 @@ describe('CommitmentService', () => {
   })
 
   it('orders active items by target date then creation order and done items by completion time', () => {
-    const a = service.create({ horizonKey: 'todo', title: 'A 无日期 1' }) // sort 1
-    const b = service.create({ horizonKey: 'todo', title: 'B 无日期 2' }) // sort 2
-    const c = service.create({ horizonKey: 'todo', title: 'C 日期较晚', targetDate: '2027-01-10' })
-    const d = service.create({ horizonKey: 'todo', title: 'D 日期较早 1', targetDate: '2027-01-05' })
-    const e = service.create({ horizonKey: 'todo', title: 'E 日期较早 2', targetDate: '2027-01-05' })
+    const plan = { estimatedMinutes: 10, waitReason: '先验证排序逻辑' }
+    const a = service.create({ horizonKey: 'todo', title: 'A 无日期 1', ...plan }) // sort 1
+    const b = service.create({ horizonKey: 'todo', title: 'B 无日期 2', ...plan }) // sort 2
+    const c = service.create({ horizonKey: 'todo', title: 'C 日期较晚', targetDate: '2027-01-10', ...plan })
+    const d = service.create({ horizonKey: 'todo', title: 'D 日期较早 1', targetDate: '2027-01-05', ...plan })
+    const e = service.create({ horizonKey: 'todo', title: 'E 日期较早 2', targetDate: '2027-01-05', ...plan })
     expect(service.list('todo').map((item) => item.title)).toEqual([
       'D 日期较早 1',
       'E 日期较早 2',
@@ -499,7 +550,15 @@ describe('CommitmentService', () => {
   })
 
   it('toggles done idempotently and clears completedAt when reopened', () => {
-    const item = service.create({ horizonKey: 'task', title: '学习 TypeScript', details: '每天 30 分钟', targetDate: '2027-01-31' })
+    const item = service.create({
+      horizonKey: 'task',
+      title: '学习 TypeScript',
+      details: '每天 30 分钟',
+      targetDate: '2026-12-26',
+      estimatedMinutes: 60,
+      waitReason: '把类型系统学好，减少低级错误',
+      importance: 8
+    })
     nowMs = 2000
     const completed = service.update(item.id, { done: true })
     expect(completed.done).toBe(true)
@@ -539,11 +598,76 @@ describe('CommitmentService', () => {
   })
 
   it('deletes commitments and reports missing ids', () => {
-    const item = service.create({ horizonKey: 'todo', title: '待删除' })
+    const item = service.create({
+      horizonKey: 'todo',
+      title: '待删除',
+      estimatedMinutes: 5,
+      waitReason: '测试删除与墓碑'
+    })
     expect(service.remove(item.id)).toEqual({ id: item.id })
     expectAppError(() => service.get(item.id), 'NOT_FOUND', '这条任务不存在或已被删除')
     expectAppError(() => service.update(item.id, { done: true }), 'NOT_FOUND')
     expectAppError(() => service.remove(item.id), 'NOT_FOUND')
+  })
+
+  it('records progress notes per commitment and exposes the latest stage', () => {
+    nowMs = 10_000
+    const item = service.create({
+      horizonKey: 'task',
+      title: '提交年度报告',
+      estimatedMinutes: 180,
+      targetDate: '2026-12-26',
+      waitReason: '本周必须交付',
+      importance: 9
+    })
+    expect(item.currentStage).toBeNull()
+    expect(item.stageUpdatedAt).toBeNull()
+    expect(service.listProgress(item.id)).toEqual([])
+
+    nowMs = 12_000
+    const first = service.addProgress(item.id, { text: '  初稿完成  ' })
+    expect(first.progress).toMatchObject({
+      commitmentId: item.id,
+      text: '初稿完成',
+      createdAt: 12_000
+    })
+    expect(first.commitment.currentStage).toBe('初稿完成')
+    expect(first.commitment.stageUpdatedAt).toBe(12_000)
+    expect(first.commitment.updatedAt).toBe(12_000)
+    expect(first.commitment.done).toBe(false)
+
+    // Even if the wall clock steps backwards, the next note stays strictly newer.
+    nowMs = 11_000
+    const second = service.addProgress(item.id, { text: '已提交，等待审批回复' })
+    expect(second.progress.createdAt).toBe(12_001)
+    expect(second.commitment.currentStage).toBe('已提交，等待审批回复')
+    expect(second.commitment.stageUpdatedAt).toBe(12_001)
+    expect(second.commitment.updatedAt).toBe(12_001)
+    expect(service.listProgress(item.id).map((entry) => entry.text)).toEqual([
+      '初稿完成',
+      '已提交，等待审批回复'
+    ])
+
+    // Toggling done and editing other fields must not erase the saved progress.
+    nowMs = 13_000
+    const completed = service.update(item.id, { done: true })
+    expect(completed.currentStage).toBe('已提交，等待审批回复')
+    expect(completed.stageUpdatedAt).toBe(12_001)
+    expect(service.addProgress(item.id, { text: '已获批准' }).commitment.currentStage).toBe('已获批准')
+  })
+
+  it('validates progress notes and removes them together with the commitment', () => {
+    nowMs = 20_000
+    const item = service.create({ horizonKey: 'todo', title: '给编辑回信', estimatedMinutes: 10, waitReason: '很快能完成' })
+    expect(() => service.addProgress(item.id, { text: '   ' })).toThrow()
+    expect(() => service.addProgress(item.id, { text: 'x'.repeat(161) })).toThrow()
+    expectAppError(() => service.addProgress('missing', { text: '已开始' }), 'NOT_FOUND')
+    expectAppError(() => service.listProgress('missing'), 'NOT_FOUND')
+    service.addProgress(item.id, { text: '已回复第一段修改意见' })
+    expect(service.remove(item.id)).toEqual({ id: item.id })
+    expect(db.prepare('SELECT COUNT(*) AS count FROM commitment_progress').get()).toEqual({ count: 0 })
+    const tombstone = db.prepare("SELECT * FROM sync_tombstones WHERE entity = 'commitment' AND id = ?").get(item.id)
+    expect(tombstone).toMatchObject({ entity: 'commitment', id: item.id })
   })
 })
 

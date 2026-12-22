@@ -12,6 +12,7 @@ playwright-report/
 .e2e-data/
 e2e/shots/
 e2e/mobile-shots/
+e2e/desktop-shots/
 e2e/*.png
 mobile/www/
 *.log

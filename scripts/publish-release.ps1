@@ -16,12 +16,12 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -SkipBuild
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.1.0 -SkipBuild
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.2.0 -SkipBuild
 #>
 [CmdletBinding()]
 param(
   [string]$Repo = 'Maohonghui/reflect',
-  [string]$Tag = 'v1.1.0',
+  [string]$Tag = 'v1.2.0',
   [switch]$SkipBuild,
   [switch]$SkipRelease,
   [switch]$UseSystemProxy

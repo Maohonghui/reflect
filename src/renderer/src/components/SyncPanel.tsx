@@ -125,15 +125,15 @@ export function SyncPanel(): React.JSX.Element {
       <p className="sync-intro">
         {isMobile ? (
           <>
-            手机端把时间记录、词条、Todo / Task / Insight 和复盘报告导出为一个<strong>不加密、可读的 JSON 文件</strong>
+            手机端把时间记录、词条、Todo / Task / Insight、习惯与打卡、灵感箱、复盘报告和 Insight 对话导出为一个<strong>不加密、可读的 JSON 文件</strong>
             ，保存到手机文件或分享给网盘 App。导入电脑导出的同一个文件时，会与手机本机数据自动合并；再次导出，即可把手机端的改动写回文件。数据不经过
-            Reflect 服务器；API Key、AI 设置和本地偏好不会写入同步文件。
+            Reflect 服务器，也不会自动上传或覆盖云端文件；API Key、AI 接口设置和本地偏好不会写入同步文件。
           </>
         ) : (
           <>
-            把时间记录、词条、Todo / Task / Insight 和复盘报告写成一个<strong>不加密、可读的 JSON 文件</strong>
+            把时间记录、词条、Todo / Task / Insight、习惯与打卡、灵感箱、复盘报告和 Insight 对话写成一个<strong>不加密、可读的 JSON 文件</strong>
             ，放在你选择的网盘同步目录里，由网盘客户端自动带到手机。数据不经过 Reflect
-            服务器；API Key、AI 设置和本地偏好不会写入同步文件。
+            服务器；API Key、AI 接口设置和本地偏好不会写入同步文件。
           </>
         )}
       </p>
@@ -265,7 +265,7 @@ export function SyncPanel(): React.JSX.Element {
                 <strong>手机端通过明文文件同步</strong>
                 <small>
                   点「导出明文文件」把 {status.fileName} 保存到手机或发送给网盘 App；在另一台设备上点「导入明文文件」选择同一个
-                  JSON 文件，Reflect 会按最新修改时间自动合并双方的内容，并把删除操作一并同步。
+                  JSON 文件，Reflect 会按最新修改时间自动合并双方的内容，并把删除操作一并同步。手机端不会自动读写网盘目录，需要你手动选择导入和导出。
                 </small>
               </div>
             </div>

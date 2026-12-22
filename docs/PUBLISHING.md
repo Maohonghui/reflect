@@ -87,18 +87,18 @@ node e2e/verify.mjs
 
 ## 5. 发布新版本（以后只需一条命令）
 
-1. 修改 `package.json` 的 `version`（例如 `1.1.0`）并提交
+1. 修改 `package.json` 的 `version`（例如 `1.2.0`）并提交
 2. 更新 `docs/releases/vX.Y.Z.md`
 3. 准备好 Windows 安装包与 Android APK（`release/reflect-mobile-vX.Y.Z.apk`，由 `npm run apk:debug` 后复制自 `android/app/build/outputs/apk/debug/app-debug.apk`），然后构建并上传 Release（默认直连 GitHub）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.2.0
 ```
 
 如果直连不可用，再改走系统代理（不需要重新登录）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.1.0 -UseSystemProxy
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Repo Maohonghui/reflect -Tag v1.2.0 -UseSystemProxy
 ```
 
 脚本会：
@@ -119,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 
 
 ```powershell
 git push -u origin main
-git push origin v1.1.0
+git push origin v1.2.0
 ```
 
 由于工作流模板未放在 `.github/workflows/` 下，普通 `git push` 不会再触发 `workflow` scope 限制。发布新版本时推荐顺序：先运行发布脚本上传安装包，再 `git add` / `git commit` / `git tag` / `git push --follow-tags`。

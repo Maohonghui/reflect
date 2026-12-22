@@ -18,6 +18,7 @@ export interface ChatResponse {
 
 export interface LlmProvider {
   chat(request: ChatRequest): Promise<ChatResponse>
+  stream?(request: ChatRequest, onDelta: (delta: string) => void, signal?: AbortSignal): Promise<ChatResponse>
   listModels(request: {
     apiKey: string
     baseUrl: string
@@ -100,6 +101,117 @@ export class DeepSeekClient implements LlmProvider {
       content,
       model: typeof payload?.model === 'string' ? payload.model : null
     }
+  }
+
+  /**
+   * OpenAI-compatible SSE streaming. Resolves with the accumulated text and
+   * reports AI_ABORTED when the caller cancels (so partial output can be kept).
+   */
+  async stream(
+    request: ChatRequest,
+    onDelta: (delta: string) => void,
+    signal?: AbortSignal
+  ): Promise<ChatResponse> {
+    if (signal?.aborted) throw new AppError('AI_ABORTED', '已停止生成。')
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, request.timeoutMs)
+    const onAbort = (): void => controller.abort()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    let response: Response
+    try {
+      response = await this.fetchImpl(`${request.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${request.apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream'
+        },
+        body: JSON.stringify({
+          model: request.model,
+          messages: request.messages,
+          max_tokens: request.maxTokens,
+          temperature: 0.6,
+          stream: true
+        }),
+        signal: controller.signal
+      })
+    } catch (error) {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      if (signal?.aborted) throw new AppError('AI_ABORTED', '已停止生成。')
+      if (timedOut || (error as { name?: string } | null)?.name === 'AbortError') {
+        throw new AppError('AI_TIMEOUT', '请求 DeepSeek 超时了，请检查网络后重试。')
+      }
+      throw new AppError('AI_NETWORK', '无法连接到 DeepSeek，请检查网络连接或 Base URL。')
+    }
+    if (!response.ok) {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      throw await this.mapHttpError(response)
+    }
+    if (!response.body) {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      throw new AppError('AI_UPSTREAM', 'DeepSeek 没有返回流式响应，请重试一次。')
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let content = ''
+    let model: string | null = null
+    let done = false
+    try {
+      while (!done) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        buffer += decoder.decode(chunk.value, { stream: true })
+        const lines = buffer.split(/\r?\n/)
+        buffer = lines.pop() ?? ''
+        for (const rawLine of lines) {
+          const line = rawLine.trim()
+          if (!line.startsWith('data:')) continue
+          const data = line.slice(5).trim()
+          if (data === '[DONE]') {
+            done = true
+            break
+          }
+          try {
+            const payload = JSON.parse(data) as {
+              model?: unknown
+              choices?: Array<{ delta?: { content?: unknown } }>
+            }
+            if (typeof payload.model === 'string') model = payload.model
+            const delta = payload.choices?.[0]?.delta?.content
+            if (typeof delta === 'string' && delta.length > 0) {
+              content += delta
+              onDelta(delta)
+            }
+          } catch {
+            // Ignore keep-alive or malformed SSE frames; a fully empty stream is reported below.
+          }
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw new AppError('AI_ABORTED', '已停止生成。')
+      if (timedOut) throw new AppError('AI_TIMEOUT', '请求 DeepSeek 超时了，请检查网络后重试。')
+      throw new AppError('AI_UPSTREAM', 'DeepSeek 的流式响应中断了，请重试一次。')
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      try {
+        await reader.cancel()
+      } catch {
+        // stream already closed
+      }
+    }
+    if (content.trim().length === 0) {
+      throw new AppError('AI_INVALID_RESPONSE', '模型没有返回可用的内容，请重试一次。')
+    }
+    return { content, model }
   }
 
   private async request(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {

@@ -5,6 +5,7 @@ import { DEEPSEEK_DEFAULTS } from '@shared/constants'
 import type { SaveAiSettingsInput } from '@shared/contracts'
 import type { AiTestResult } from '@shared/types'
 import { getErrorMessage, unwrap } from '../lib/api'
+import { isMobileRuntime } from '../lib/mobile-api'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useToast } from './Toast'
 
@@ -12,6 +13,7 @@ export function AiSettingsForm(): React.JSX.Element {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const uid = useId()
+  const isMobile = isMobileRuntime()
   const settingsQuery = useQuery({
     queryKey: ['ai', 'settings'],
     queryFn: async () => unwrap(window.reflect.ai.getSettings())
@@ -159,7 +161,9 @@ export function AiSettingsForm(): React.JSX.Element {
       toast(
         next.source === 'env'
           ? '本地密钥已清除，仍在优先使用环境变量中的密钥。'
-          : '本地密钥已清除。',
+          : isMobile
+            ? '已从 Android 安全存储中清除 API Key，之后使用离线本地规则。'
+            : '本地密钥已清除，对话和复盘会使用离线本地规则。',
         'info'
       )
     } catch (error) {
@@ -181,9 +185,15 @@ export function AiSettingsForm(): React.JSX.Element {
           <span>
             {configured
               ? `${settings.keyHint ?? '密钥已隐藏'} · 模型 ${settings.model} · ${
-                  settings.persisted ? '重启后仍然有效' : '仅本次运行有效'
+                  settings.persisted
+                    ? isMobile
+                      ? '重启后仍然有效（Android Keystore 加密）'
+                      : '重启后仍然有效'
+                    : '仅本次运行有效'
                 }`
-              : '填入 API Key 后即可生成 AI 复盘。密钥只保存在这台电脑上。'}
+              : isMobile
+                ? '填入 API Key 后即可直接在手机上调用 DeepSeek。不填也可以继续使用离线本地规则。'
+                : '填入 API Key 后即可生成 DeepSeek 复盘与对话。不填也可以使用离线本地规则。'}
           </span>
         </div>
       </div>
@@ -226,7 +236,9 @@ export function AiSettingsForm(): React.JSX.Element {
             </button>
           </div>
           <p className="field-hint">
-            密钥会通过系统安全存储加密保存，不会出现在复盘内容里，也不会发送给 DeepSeek 以外的任何地方。
+            {isMobile
+              ? '密钥由 Android Keystore（AES-GCM）加密后保存在应用私有存储，不会写入 localStorage、MobileDb 或明文同步文件，也不会发送给 DeepSeek 以外的任何地方。'
+              : '密钥会通过 Windows 安全存储加密保存，不会出现在复盘内容或明文同步文件里，也不会发送给 DeepSeek 以外的任何地方。'}
           </p>
         </div>
 
@@ -294,7 +306,7 @@ export function AiSettingsForm(): React.JSX.Element {
             className="btn btn-soft"
             onClick={() => void handleTest()}
             disabled={busy || !configured}
-            title={configured ? '用已保存的设置请求模型列表' : '请先保存 API Key'}
+            title={configured ? '用已保存的设置测试连接' : '请先保存 API Key'}
           >
             {testing ? '测试中…' : '测试连接'}
           </button>
@@ -315,7 +327,7 @@ export function AiSettingsForm(): React.JSX.Element {
       <ConfirmDialog
         open={confirmClear}
         title="清除本地 API Key？"
-        description="清除后，Reflect 将无法再调用 DeepSeek 生成新的 AI 复盘；已经生成的复盘仍会保留。你可以随时重新填入密钥。"
+        description="清除后，Reflect 将无法再调用 DeepSeek；对话与复盘会自动改用离线本地规则。已经生成的复盘仍会保留，你可以随时重新填入密钥。"
         confirmLabel="确认清除"
         loading={clearing}
         onConfirm={() => void handleClear()}

@@ -189,8 +189,22 @@ describe('parseReportContent', () => {
 
 describe('buildSnapshot privacy and truncation', () => {
   it('summarizes time categories and days without notes', () => {
-    commitments.create({ horizonKey: 'todo', title: '整理书桌', details: '秘密详情不要上传', targetDate: '2026-12-24' })
-    const completed = commitments.create({ horizonKey: 'todo', title: '买咖啡豆', details: null, targetDate: null })
+    commitments.create({
+      horizonKey: 'todo',
+      title: '整理书桌',
+      details: '秘密详情不要上传',
+      targetDate: '2026-12-24',
+      estimatedMinutes: 30,
+      waitReason: '清晰的书桌能让我更快进入状态'
+    })
+    const completed = commitments.create({
+      horizonKey: 'todo',
+      title: '买咖啡豆',
+      details: null,
+      targetDate: null,
+      estimatedMinutes: 15,
+      waitReason: '周末想自己冲一杯咖啡'
+    })
     nowMs += 1000
     commitments.update(completed.id, { done: true })
 
@@ -442,7 +456,15 @@ describe('AiService.generateReport', () => {
   })
 
   it('sends a private snapshot, validates the response and persists the report', async () => {
-    commitments.create({ horizonKey: 'task', title: '发布 Reflect 第一版', details: '不想被上传的细节', targetDate: '2027-01-15' })
+    commitments.create({
+      horizonKey: 'task',
+      title: '发布 Reflect 第一版',
+      details: '不想被上传的细节',
+      targetDate: '2026-12-26',
+      estimatedMinutes: 180,
+      waitReason: '把成果交到使用者手里，才能得到真实反馈',
+      importance: 9
+    })
     const queued = makeProvider([
       `这是复盘：\n\`\`\`json\n${JSON.stringify(REPORT)}\n\`\`\``
     ])
@@ -470,7 +492,7 @@ describe('AiService.generateReport', () => {
     expect(request.messages).toHaveLength(2)
     const promptText = JSON.stringify(request.messages)
     expect(promptText).toContain('发布 Reflect 第一版')
-    expect(promptText).toContain('2027-01-15')
+    expect(promptText).toContain('2026-12-26')
     expect(promptText).not.toContain('不想被上传的细节')
     expect(promptText).not.toContain('非常私密的备注内容')
     expect(promptText).not.toContain('另一条备注')
@@ -496,7 +518,12 @@ describe('AiService.generateReport', () => {
   })
 
   it('does not upload tasks unless explicitly requested', async () => {
-    commitments.create({ horizonKey: 'todo', title: '仅本地可见的任务' })
+    commitments.create({
+      horizonKey: 'todo',
+      title: '仅本地可见的任务',
+      estimatedMinutes: 20,
+      waitReason: '只用于验证隐私边界'
+    })
     const queued = makeProvider([JSON.stringify(REPORT)])
     const service = createService(queued.provider, { env: { apiKey: 'sk-env-report' } })
     const report = await service.generateReport(query)

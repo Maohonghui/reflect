@@ -11,6 +11,7 @@ import { PRESET_CATEGORIES } from '@shared/constants'
 import type {
   Category,
   Commitment,
+  CommitmentProgress,
   StoredTimeEntry,
   SyncPayload,
   SyncTombstone
@@ -50,11 +51,26 @@ function commitment(id: string, overrides: Partial<Commitment> = {}): Commitment
     title: '整理本周记录',
     details: null,
     targetDate: null,
+    estimatedMinutes: null,
+    waitReason: null,
+    importance: null,
+    currentStage: null,
+    stageUpdatedAt: null,
     done: false,
     completedAt: null,
     sortOrder: 0,
     createdAt: 1000,
     updatedAt: 1000,
+    ...overrides
+  }
+}
+
+function progress(id: string, overrides: Partial<CommitmentProgress> = {}): CommitmentProgress {
+  return {
+    id,
+    commitmentId: 'c1',
+    text: '初稿完成',
+    createdAt: 1000,
     ...overrides
   }
 }
@@ -77,7 +93,13 @@ function payload(overrides: Partial<SyncPayload> = {}): SyncPayload {
     categories: [...presets, category('reading')],
     entries: [entry('e1')],
     commitments: [commitment('c1')],
+    commitmentProgress: [progress('p1')],
     reports: [],
+    habits: [],
+    habitCheckins: [],
+    ideas: [],
+    conversations: [],
+    messages: [],
     tombstones: [],
     ...overrides
   }
@@ -90,7 +112,13 @@ describe('plaintext sync payload validation', () => {
       categories: 6,
       entries: 1,
       commitments: 1,
+      commitmentProgress: 1,
       reports: 0,
+      habits: 0,
+      habitCheckins: 0,
+      ideas: 0,
+      conversations: 0,
+      messages: 0,
       tombstones: 0
     })
   })
@@ -109,6 +137,44 @@ describe('plaintext sync payload validation', () => {
         JSON.stringify(payload({ entries: [entry('e1', { startAt: 2000, endAt: 1000 })] }))
       )
     ).toThrow('结束时间必须晚于开始时间')
+  })
+
+  it('still accepts a legacy v1 file without the newer planning and progress fields', () => {
+    const legacy = {
+      ...payload(),
+      version: 1,
+      commitments: [
+        {
+          id: 'old-1',
+          horizonKey: 'todo',
+          title: '旧版本的任务',
+          details: null,
+          targetDate: null,
+          done: false,
+          completedAt: null,
+          sortOrder: 0,
+          createdAt: 1000,
+          updatedAt: 1000
+        }
+      ]
+    } as unknown as Record<string, unknown>
+    delete legacy.commitmentProgress
+
+    const parsed = parseSyncPayloadText(JSON.stringify(legacy))
+    // Parsed payloads are upgraded to the current in-memory format.
+    expect(parsed.version).toBe(SYNC_VERSION)
+    expect(parsed.commitmentProgress).toEqual([])
+    expect(parsed.commitments[0]).toMatchObject({
+      id: 'old-1',
+      details: null,
+      estimatedMinutes: null,
+      waitReason: null,
+      importance: null,
+      currentStage: null,
+      stageUpdatedAt: null
+    })
+    const merged = mergePayloads(payload({ commitments: [], commitmentProgress: [] }), parsed)
+    expect(merged.payload.commitments.map((item) => item.id)).toEqual(['old-1'])
   })
 })
 
@@ -169,5 +235,42 @@ describe('snapshot merge', () => {
     expect(again.stats.changed).toBe(false)
     expect(payloadsEqual(first.payload, again.payload)).toBe(true)
     expect(payloadsEqual(first.payload, mergePayloads(remote, payload()).payload)).toBe(true)
+  })
+
+  it('unions progress notes as an append-only log and drops orphans', () => {
+    const local = payload({
+      commitmentProgress: [
+        progress('p1', { createdAt: 1000 }),
+        progress('p2', { text: '已提交，等待审批回复', createdAt: 3000 })
+      ]
+    })
+    const remote = payload({
+      commitmentProgress: [
+        progress('p1', { createdAt: 1000 }),
+        progress('p2', { text: '已提交，等待审批回复', createdAt: 3000 }),
+        // Same wording at the same millisecond is still a separate step with its own id.
+        progress('p3', { text: '已提交，等待审批回复', createdAt: 3000 }),
+        progress('p4', { text: '已获批准', createdAt: 4000 }),
+        progress('p-orphan', { commitmentId: 'missing', createdAt: 5000 })
+      ]
+    })
+
+    const result = mergePayloads(local, remote)
+    expect(result.payload.commitmentProgress.map((item) => item.id)).toEqual(['p1', 'p2', 'p3', 'p4'])
+    expect(result.stats.added).toBe(2)
+    expect(result.stats.changed).toBe(true)
+
+    // Deleting the commitment wins over both its older record and its progress notes.
+    const deleted = mergePayloads(
+      result.payload,
+      payload({
+        commitments: [],
+        commitmentProgress: [],
+        tombstones: [{ entity: 'commitment', id: 'c1', deletedAt: 9000 }]
+      })
+    )
+    expect(deleted.payload.commitments).toEqual([])
+    expect(deleted.payload.commitmentProgress).toEqual([])
+    expect(deleted.stats.deleted).toBe(1)
   })
 })

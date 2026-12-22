@@ -1,15 +1,28 @@
 import type {
+  AddCommitmentProgressInput,
   CreateCategoryInput,
   CreateCommitmentInput,
+  CreateHabitInput,
+  CreateIdeaInput,
   CreateEntryInput,
   GenerateReportInput,
+  ListIdeasInput,
+  RenameConversationInput,
+  SendChatInput,
   SaveAiSettingsInput,
+  ToggleHabitCheckinInput,
   UpdateCategoryInput,
   UpdateCommitmentInput,
   UpdateEntryInput,
+  UpdateHabitInput,
+  UpdateIdeaInput,
   UpdatePrefsInput
 } from './contracts'
 import type {
+  AiChatReply,
+  AiConversation,
+  AiConversationDetail,
+  AiConversationSummary,
   AiReport,
   AiReportSummary,
   AiSettingsPublic,
@@ -19,10 +32,16 @@ import type {
   Category,
   CategoryRemoveResult,
   Commitment,
+  CommitmentProgress,
+  CommitmentProgressResult,
   DesktopPrefs,
   EntryListResult,
   ExportResult,
   Horizon,
+  Habit,
+  HabitCheckin,
+  HabitCheckinResult,
+  Idea,
   ImportResult,
   PeriodQuery,
   ReminderEvent,
@@ -62,6 +81,22 @@ export interface ReflectApi {
     create(input: CreateCommitmentInput): Promise<Result<Commitment>>
     update(id: string, input: UpdateCommitmentInput): Promise<Result<Commitment>>
     remove(id: string): Promise<Result<{ id: string }>>
+    listProgress(id: string): Promise<Result<CommitmentProgress[]>>
+    addProgress(id: string, input: AddCommitmentProgressInput): Promise<Result<CommitmentProgressResult>>
+  }
+  habits: {
+    list(): Promise<Result<Habit[]>>
+    create(input: CreateHabitInput): Promise<Result<Habit>>
+    update(id: string, input: UpdateHabitInput): Promise<Result<Habit>>
+    remove(id: string): Promise<Result<{ id: string }>>
+    listCheckins(): Promise<Result<HabitCheckin[]>>
+    toggleCheckin(input: ToggleHabitCheckinInput): Promise<Result<HabitCheckinResult>>
+  }
+  ideas: {
+    list(input?: ListIdeasInput): Promise<Result<Idea[]>>
+    create(input: CreateIdeaInput): Promise<Result<Idea>>
+    update(id: string, input: UpdateIdeaInput): Promise<Result<Idea>>
+    remove(id: string): Promise<Result<{ id: string }>>
   }
   ai: {
     getSettings(): Promise<Result<AiSettingsPublic>>
@@ -73,6 +108,13 @@ export interface ReflectApi {
     removeReport(id: string): Promise<Result<{ id: string }>>
     listReports(limit?: number): Promise<Result<AiReportSummary[]>>
     getReport(id: string): Promise<Result<AiReport>>
+    chat(input: SendChatInput, onDelta: (delta: string) => void): Promise<Result<AiChatReply>>
+    cancelChat(requestId: string): Promise<Result<{ cancelled: boolean }>>
+    listConversations(limit?: number): Promise<Result<AiConversationSummary[]>>
+    getConversation(id: string): Promise<Result<AiConversationDetail>>
+    renameConversation(input: RenameConversationInput): Promise<Result<AiConversation>>
+    removeConversation(id: string): Promise<Result<{ id: string; deletedMessageIds: string[] }>>
+    removeMessage(id: string): Promise<Result<{ id: string; deletedIds: string[] }>>
   }
   sync: {
     getStatus(): Promise<Result<SyncStatus>>

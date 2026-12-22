@@ -36,6 +36,8 @@ interface FormState {
   note: string
 }
 
+const QUICK_DURATION_MINUTES = [15, 30, 60, 90, 120] as const
+
 function buildInitialState(
   mode: 'create' | 'edit',
   dateKey: string,
@@ -176,6 +178,17 @@ export function EntryFormModal({
     }
   }
 
+  const isTodayCreate = mode === 'create' && dateKey === currentTodayKey()
+  const applyQuickDuration = (durationMinutes: number): void => {
+    const end = Math.floor(Date.now() / 60_000) * 60_000
+    const start = end - durationMinutes * 60_000
+    setStartDate(formatDateInput(start))
+    setStartTime(formatClock(start))
+    setEndDate(formatDateInput(end))
+    setEndTime(formatClock(end))
+    setError(null)
+  }
+
   return (
     <Modal
       title={mode === 'edit' ? '修改这条时间记录' : '记下这段时间'}
@@ -288,6 +301,28 @@ export function EntryFormModal({
               required
             />
           </div>
+          {isTodayCreate ? (
+            <div className="entry-quick-durations">
+              <span className="quick-inline-label">快捷时长 · 结束设为现在</span>
+              <div className="quick-duration-list" role="group" aria-label="快捷时长">
+                {QUICK_DURATION_MINUTES.map((durationMinutes) => (
+                  <button
+                    key={durationMinutes}
+                    type="button"
+                    className="quick-duration"
+                    disabled={saving}
+                    onClick={() => applyQuickDuration(durationMinutes)}
+                  >
+                    {durationMinutes < 60
+                      ? `${durationMinutes} 分钟`
+                      : durationMinutes % 60 === 0
+                        ? `${durationMinutes / 60} 小时`
+                        : `${Math.floor(durationMinutes / 60)}.${Math.round(((durationMinutes % 60) / 60) * 10)} 小时`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <p className="field-hint field-hint-inline">
             <Clock size={14} aria-hidden="true" />
             {previewDuration ? `这段时长：${previewDuration}。` : '请填写有效的起止时间。'}

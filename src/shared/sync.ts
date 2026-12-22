@@ -6,6 +6,7 @@ import type {
   AiSnapshot,
   Category,
   Commitment,
+  CommitmentProgress,
   MergeStats,
   StoredTimeEntry,
   SyncEntity,
@@ -14,7 +15,7 @@ import type {
 } from './types'
 
 export const SYNC_FORMAT = 'shijian-sync' as const
-export const SYNC_VERSION = 1 as const
+export const SYNC_VERSION = 3 as const
 export const SYNC_FILE_NAME = 'shijian-sync.json'
 export const SYNC_TOMBSTONE_TABLE = 'sync_tombstones'
 
@@ -50,9 +51,68 @@ const commitmentSchema = z.object({
   title: z.string().trim().min(1).max(100),
   details: detailsSchema,
   targetDate: dateKeySchema.nullable(),
+  estimatedMinutes: z.number().int().min(1).max(10080).nullable().optional().default(null),
+  waitReason: z.string().max(500).nullable().optional().default(null),
+  importance: z.number().int().min(1).max(10).nullable().optional().default(null),
+  currentStage: z.string().trim().max(160).nullable().optional().default(null),
+  stageUpdatedAt: nullableTimestamp.optional().default(null),
   done: z.boolean(),
   completedAt: nullableTimestamp,
   sortOrder: z.number().int(),
+  createdAt: nonNegativeInt,
+  updatedAt: nonNegativeInt
+})
+
+const commitmentProgressSchema = z.object({
+  id: z.string().min(1).max(120),
+  commitmentId: z.string().min(1).max(120),
+  text: z.string().trim().min(1).max(160),
+  createdAt: nonNegativeInt
+})
+
+const habitSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().trim().min(1).max(40),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  icon: z.string().trim().min(1).max(30).optional().default('sparkles'),
+  weekdays: z.array(z.number().int().min(1).max(7)).min(1),
+  archivedAt: nullableTimestamp,
+  createdAt: nonNegativeInt,
+  updatedAt: nonNegativeInt
+})
+
+const habitCheckinSchema = z.object({
+  id: z.string().min(1).max(200),
+  habitId: z.string().min(1).max(120),
+  dateKey: dateKeySchema,
+  createdAt: nonNegativeInt
+})
+
+const ideaSchema = z.object({
+  id: z.string().min(1).max(120),
+  content: z.string().trim().min(1).max(2000),
+  tags: z.array(z.string().min(1).max(20)).max(8).optional().default([]),
+  pinned: z.boolean(),
+  archivedAt: nullableTimestamp,
+  createdAt: nonNegativeInt,
+  updatedAt: nonNegativeInt
+})
+
+const conversationSchema = z.object({
+  id: z.string().min(1).max(120),
+  title: z.string().trim().min(1).max(60),
+  contextInsightIds: z.array(z.string().min(1).max(120)).max(5).optional().default([]),
+  model: z.string().max(100).nullable().optional().default(null),
+  createdAt: nonNegativeInt,
+  updatedAt: nonNegativeInt
+})
+
+const chatMessageSchema = z.object({
+  id: z.string().min(1).max(120),
+  conversationId: z.string().min(1).max(120),
+  role: z.enum(['user', 'assistant']),
+  content: z.string().min(1).max(12000),
+  model: z.string().max(100).nullable().optional().default(null),
   createdAt: nonNegativeInt,
   updatedAt: nonNegativeInt
 })
@@ -82,7 +142,17 @@ const reportSchema = z.object({
   createdAt: nonNegativeInt
 })
 
-const entitySchema = z.enum(['category', 'entry', 'commitment', 'report'])
+const entitySchema = z.enum([
+  'category',
+  'entry',
+  'commitment',
+  'report',
+  'habit',
+  'habitCheckin',
+  'idea',
+  'conversation',
+  'message'
+])
 
 const tombstoneSchema = z.object({
   entity: entitySchema,
@@ -93,12 +163,18 @@ const tombstoneSchema = z.object({
 export const syncPayloadSchema = z
   .object({
     format: z.literal(SYNC_FORMAT),
-    version: z.literal(SYNC_VERSION),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     exportedAt: nonNegativeInt,
     categories: z.array(categorySchema).max(1000),
     entries: z.array(entrySchema).max(100_000),
     commitments: z.array(commitmentSchema).max(10_000),
+    commitmentProgress: z.array(commitmentProgressSchema).max(100_000).optional().default([]),
     reports: z.array(reportSchema).max(10_000),
+    habits: z.array(habitSchema).max(1000).optional().default([]),
+    habitCheckins: z.array(habitCheckinSchema).max(100_000).optional().default([]),
+    ideas: z.array(ideaSchema).max(10_000).optional().default([]),
+    conversations: z.array(conversationSchema).max(5000).optional().default([]),
+    messages: z.array(chatMessageSchema).max(100_000).optional().default([]),
     tombstones: z.array(tombstoneSchema).max(200_000)
   })
   .superRefine((payload, ctx) => {
@@ -147,6 +223,14 @@ function sortTombstones(tombstones: SyncTombstone[]): SyncTombstone[] {
 }
 
 export function normalizePayload(payload: SyncPayload): SyncPayload {
+  // v1.1 exports did not contain habits/ideas/chat fields. Treat them as empty
+  // collections when normalizing so older plaintext sync files remain readable.
+  const habits = payload.habits ?? []
+  const habitCheckins = payload.habitCheckins ?? []
+  const ideas = payload.ideas ?? []
+  const conversations = payload.conversations ?? []
+  const messages = payload.messages ?? []
+  const commitmentProgress = payload.commitmentProgress ?? []
   return {
     format: SYNC_FORMAT,
     version: SYNC_VERSION,
@@ -160,7 +244,25 @@ export function normalizePayload(payload: SyncPayload): SyncPayload {
     commitments: [...payload.commitments].sort(
       (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
     ),
+    commitmentProgress: [...commitmentProgress].sort(
+      (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+    ),
     reports: [...payload.reports].sort(
+      (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+    ),
+    habits: [...habits].sort(
+      (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+    ),
+    habitCheckins: [...habitCheckins].sort(
+      (a, b) => a.dateKey.localeCompare(b.dateKey) || a.id.localeCompare(b.id)
+    ),
+    ideas: [...ideas].sort(
+      (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+    ),
+    conversations: [...conversations].sort(
+      (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+    ),
+    messages: [...messages].sort(
       (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
     ),
     tombstones: sortTombstones(payload.tombstones)
@@ -172,7 +274,13 @@ export function countPayload(payload: SyncPayload): MergeStats['counts'] {
     categories: payload.categories.length,
     entries: payload.entries.length,
     commitments: payload.commitments.length,
+    commitmentProgress: payload.commitmentProgress?.length ?? 0,
     reports: payload.reports.length,
+    habits: payload.habits?.length ?? 0,
+    habitCheckins: payload.habitCheckins?.length ?? 0,
+    ideas: payload.ideas?.length ?? 0,
+    conversations: payload.conversations?.length ?? 0,
+    messages: payload.messages?.length ?? 0,
     tombstones: payload.tombstones.length
   }
 }
@@ -248,7 +356,7 @@ export function mergePayloads(
   let deleted = 0
 
   const mergeCollection = <T extends { id: string }>(
-    entity: SyncEntity,
+    entity: SyncEntity | null,
     localItems: T[],
     remoteItems: T[],
     version: (item: T) => number,
@@ -263,7 +371,7 @@ export function mergePayloads(
       const remoteItem = remoteById.get(id)
       const winner = pickNewer(localItem, remoteItem, version)
       if (winner === undefined) continue
-      const tombstone = tombstoneMap.get(`${entity}:${id}`)
+      const tombstone = entity ? tombstoneMap.get(`${entity}:${id}`) : undefined
       const isProtected = protect?.(id) === true
       if (!isProtected && tombstone && tombstone.deletedAt >= version(winner)) {
         if (localItem !== undefined) deleted += 1
@@ -306,7 +414,32 @@ export function mergePayloads(
     remote.commitments,
     (item) => item.updatedAt
   )
+  // Progress entries are append-only children of commitments. They have no
+  // tombstones of their own; removing a commitment (or its tombstone winning)
+  // simply drops its orphaned history from the merged snapshot.
+  const commitmentIds = new Set(commitments.map((item) => item.id))
+  const commitmentProgress = mergeCollection(
+    null,
+    (local.commitmentProgress ?? []).filter((item) => commitmentIds.has(item.commitmentId)),
+    (remote.commitmentProgress ?? []).filter((item) => commitmentIds.has(item.commitmentId)),
+    (item) => item.createdAt
+  )
   const reports = mergeCollection('report', local.reports, remote.reports, (item) => item.createdAt)
+  const habits = mergeCollection('habit', local.habits, remote.habits, (item) => item.updatedAt)
+  const habitCheckins = mergeCollection(
+    'habitCheckin',
+    local.habitCheckins,
+    remote.habitCheckins,
+    (item) => item.createdAt
+  )
+  const ideas = mergeCollection('idea', local.ideas, remote.ideas, (item) => item.updatedAt)
+  const conversations = mergeCollection(
+    'conversation',
+    local.conversations,
+    remote.conversations,
+    (item) => item.updatedAt
+  )
+  const messages = mergeCollection('message', local.messages, remote.messages, (item) => item.updatedAt)
   const tombstones = sortTombstones([...tombstoneMap.values()])
 
   const payload = normalizePayload({
@@ -316,7 +449,13 @@ export function mergePayloads(
     categories,
     entries,
     commitments,
+    commitmentProgress,
     reports,
+    habits,
+    habitCheckins,
+    ideas,
+    conversations,
+    messages,
     tombstones
   })
   const unchanged = payloadsEqual(local, payload)

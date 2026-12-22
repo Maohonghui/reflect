@@ -8,9 +8,11 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState } from '../components/EmptyState'
 import { EntryFormModal } from '../components/EntryFormModal'
 import { PeriodPicker, usePeriodSelection } from '../components/PeriodPicker'
+import { QuickRecordPanel } from '../components/QuickRecordPanel'
 import { useToast } from '../components/Toast'
 import { useTodayKey } from '../hooks/useTodayKey'
 import { getErrorMessage, unwrap } from '../lib/api'
+import { isMobileRuntime } from '../lib/mobile-api'
 import {
   formatClock,
   formatDateInput,
@@ -33,6 +35,7 @@ interface DayGroup {
 }
 
 export function TimePage(): React.JSX.Element {
+  const isMobile = isMobileRuntime()
   const todayKey = useTodayKey()
   const queryClient = useQueryClient()
   const { toast } = useToast()
@@ -320,6 +323,10 @@ export function TimePage(): React.JSX.Element {
       </header>
 
       <PeriodPicker selection={selection} />
+
+      {!isMobile ? (
+        <QuickRecordPanel categories={categories} onManual={() => openCreate()} />
+      ) : null}
 
       {activeQuery !== null && list !== undefined && !entriesQuery.isLoading ? (
         <section className="stat-row time-stats" aria-label="周期时间概览">

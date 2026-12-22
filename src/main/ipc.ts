@@ -1,22 +1,33 @@
 import { z } from 'zod'
 import { CHANNELS } from '@shared/channels'
 import {
+  addCommitmentProgressInputSchema,
   categoryIdSchema,
+  cancelChatInputSchema,
   commitmentIdSchema,
   createCategoryInputSchema,
   createCommitmentInputSchema,
   createEntryInputSchema,
+  createHabitInputSchema,
+  createIdeaInputSchema,
   entryIdSchema,
   generateReportInputSchema,
+  listConversationsInputSchema,
+  listIdeasInputSchema,
   listCommitmentsInputSchema,
   listReportsInputSchema,
   rangeQuerySchema,
+  renameConversationInputSchema,
   reportIdSchema,
   saveAiSettingsInputSchema,
+  sendChatInputSchema,
   snoozeInputSchema,
   updateCategoryInputSchema,
   updateCommitmentInputSchema,
   updateEntryInputSchema,
+  updateHabitInputSchema,
+  updateIdeaInputSchema,
+  toggleHabitCheckinInputSchema,
   updatePrefsInputSchema
 } from '@shared/contracts'
 import type { AppInfo, Result } from '@shared/types'
@@ -25,6 +36,8 @@ import type { AnalyticsService } from './modules/analytics'
 import type { CategoryService } from './modules/categories'
 import type { CommitmentService } from './modules/commitments'
 import type { EntryService } from './modules/entries'
+import type { HabitsService } from './modules/habits'
+import type { IdeasService } from './modules/ideas'
 import type { PreferencesService } from './modules/preferences'
 import type { SyncService } from './modules/sync/sync-service'
 import { toErrorPayload } from './errors'
@@ -41,6 +54,8 @@ export interface IpcDependencies {
   entries: EntryService
   analytics: AnalyticsService
   commitments: CommitmentService
+  habits: HabitsService
+  ideas: IdeasService
   ai: AiService
   sync: SyncService
   prefs: PreferencesService
@@ -71,11 +86,11 @@ const commitmentUpdateEnvelope = z.object({
 export function registerIpcHandlers(ipc: IpcHandlerLike, deps: IpcDependencies): void {
   const handle = <T>(
     channel: string,
-    handler: (raw: unknown) => T | Promise<T>
+    handler: (raw: unknown, event?: unknown) => T | Promise<T>
   ): void => {
-    ipc.handle(channel, async (_event, raw) => {
+    ipc.handle(channel, async (event, raw) => {
       try {
-        const data = await handler(raw)
+        const data = await handler(raw, event)
         return { ok: true, data } satisfies Result<T>
       } catch (error) {
         return { ok: false, error: toErrorPayload(error) } satisfies Result<T>
@@ -139,6 +154,38 @@ export function registerIpcHandlers(ipc: IpcHandlerLike, deps: IpcDependencies):
   handle(CHANNELS.commitmentsRemove, (raw) =>
     deps.commitments.remove(commitmentIdSchema.parse(raw).id)
   )
+  handle(CHANNELS.commitmentsListProgress, (raw) =>
+    deps.commitments.listProgress(commitmentIdSchema.parse(raw).id)
+  )
+  handle(CHANNELS.commitmentsAddProgress, (raw) => {
+    const payload = z
+      .object({ id: z.string().min(1), input: addCommitmentProgressInputSchema })
+      .parse(raw)
+    return deps.commitments.addProgress(payload.id, payload.input)
+  })
+
+  // ── Habits ───────────────────────────────────────────────────────────────
+  handle(CHANNELS.habitsList, () => deps.habits.list())
+  handle(CHANNELS.habitsCreate, (raw) => deps.habits.create(createHabitInputSchema.parse(raw)))
+  handle(CHANNELS.habitsUpdate, (raw) => {
+    const payload = z.object({ id: z.string().min(1), input: updateHabitInputSchema }).parse(raw)
+    return deps.habits.update(payload.id, payload.input)
+  })
+  handle(CHANNELS.habitsRemove, (raw) => deps.habits.remove(commitmentIdSchema.parse(raw).id))
+  handle(CHANNELS.habitsListCheckins, () => deps.habits.listCheckins())
+  handle(CHANNELS.habitsToggleCheckin, (raw) => {
+    const input = toggleHabitCheckinInputSchema.parse(raw)
+    return deps.habits.toggleCheckin(input.habitId, input.date)
+  })
+
+  // ── Box (ideas) ──────────────────────────────────────────────────────────
+  handle(CHANNELS.ideasList, (raw) => deps.ideas.list(listIdeasInputSchema.parse(raw ?? {})))
+  handle(CHANNELS.ideasCreate, (raw) => deps.ideas.create(createIdeaInputSchema.parse(raw)))
+  handle(CHANNELS.ideasUpdate, (raw) => {
+    const payload = z.object({ id: z.string().min(1), input: updateIdeaInputSchema }).parse(raw)
+    return deps.ideas.update(payload.id, payload.input)
+  })
+  handle(CHANNELS.ideasRemove, (raw) => deps.ideas.remove(commitmentIdSchema.parse(raw).id))
 
   // ── AI ───────────────────────────────────────────────────────────────────
   handle(CHANNELS.aiGetSettings, () => deps.ai.getSettings())
@@ -163,6 +210,24 @@ export function registerIpcHandlers(ipc: IpcHandlerLike, deps: IpcDependencies):
   handle(CHANNELS.aiGetReport, (raw) =>
     deps.ai.getReport(reportIdSchema.parse(raw).id)
   )
+  handle(CHANNELS.aiChat, (raw, event) => {
+    const input = sendChatInputSchema.parse(raw)
+    return deps.ai.chat(input, (delta) => {
+      const sender = (event as { sender?: { send?: (channel: string, payload: unknown) => void } } | undefined)?.sender
+      sender?.send?.(CHANNELS.aiChatDelta, { requestId: input.requestId, delta })
+    })
+  })
+  handle(CHANNELS.aiCancelChat, (raw) => deps.ai.cancelChat(cancelChatInputSchema.parse(raw).requestId))
+  handle(CHANNELS.aiListConversations, (raw) => {
+    const input = listConversationsInputSchema.parse(raw ?? {})
+    return deps.ai.listConversations(input.limit ?? 50)
+  })
+  handle(CHANNELS.aiGetConversation, (raw) => deps.ai.getConversation(reportIdSchema.parse(raw).id))
+  handle(CHANNELS.aiRenameConversation, (raw) =>
+    deps.ai.renameConversation(renameConversationInputSchema.parse(raw))
+  )
+  handle(CHANNELS.aiRemoveConversation, (raw) => deps.ai.removeConversation(reportIdSchema.parse(raw).id))
+  handle(CHANNELS.aiRemoveMessage, (raw) => deps.ai.removeMessage(reportIdSchema.parse(raw).id))
 
   // ── Plaintext folder sync ────────────────────────────────────────────────
   handle(CHANNELS.syncGetStatus, () => deps.sync.getStatus())

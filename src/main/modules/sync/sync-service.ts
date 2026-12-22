@@ -25,6 +25,7 @@ import type {
   AiReport,
   Category,
   Commitment,
+  CommitmentProgress,
   ExportResult,
   ImportResult,
   MergeStats,
@@ -59,6 +60,11 @@ interface RawCommitmentRow {
   title: string
   details: string | null
   target_date: string | null
+  estimated_minutes: number | null
+  wait_reason: string | null
+  importance: number | null
+  current_stage: string | null
+  stage_updated_at: number | null
   done: number
   completed_at: number | null
   sort_order: number
@@ -193,11 +199,31 @@ export class SyncService {
       title: row.title,
       details: row.details,
       targetDate: row.target_date,
+      estimatedMinutes: row.estimated_minutes ?? null,
+      waitReason: row.wait_reason ?? null,
+      importance: row.importance ?? null,
+      currentStage: row.current_stage ?? null,
+      stageUpdatedAt: row.stage_updated_at ?? null,
       done: row.done === 1,
       completedAt: row.completed_at,
       sortOrder: row.sort_order,
       createdAt: row.created_at,
       updatedAt: row.updated_at
+    }))
+    const commitmentProgress: CommitmentProgress[] = (
+      this.db
+        .prepare('SELECT * FROM commitment_progress ORDER BY created_at ASC, id ASC')
+        .all() as unknown as Array<{
+        id: string
+        commitment_id: string
+        text: string
+        created_at: number
+      }>
+    ).map((row) => ({
+      id: row.id,
+      commitmentId: row.commitment_id,
+      text: row.text,
+      createdAt: row.created_at
     }))
     const reports: AiReport[] = []
     const reportRows = this.db
@@ -224,6 +250,48 @@ export class SyncService {
     const tombstones: SyncTombstone[] = (
       this.db.prepare('SELECT * FROM sync_tombstones').all() as unknown as RawTombstoneRow[]
     ).map((row) => ({ entity: row.entity, id: row.id, deletedAt: row.deleted_at }))
+    const habits = (
+      this.db.prepare('SELECT * FROM habits ORDER BY created_at ASC, id ASC').all() as unknown as Array<{
+        id: string; name: string; color: string; icon: string; weekdays_json: string
+        archived_at: number | null; created_at: number; updated_at: number
+      }>
+    ).map((row) => ({
+      id: row.id, name: row.name, color: row.color, icon: row.icon,
+      weekdays: JSON.parse(row.weekdays_json) as number[],
+      archivedAt: row.archived_at, createdAt: row.created_at, updatedAt: row.updated_at
+    }))
+    const habitCheckins = (
+      this.db.prepare('SELECT * FROM habit_checkins ORDER BY date_key ASC, id ASC').all() as unknown as Array<{
+        id: string; habit_id: string; date_key: string; created_at: number
+      }>
+    ).map((row) => ({ id: row.id, habitId: row.habit_id, dateKey: row.date_key, createdAt: row.created_at }))
+    const ideas = (
+      this.db.prepare('SELECT * FROM ideas ORDER BY created_at ASC, id ASC').all() as unknown as Array<{
+        id: string; content: string; tags_json: string; pinned: number; archived_at: number | null
+        created_at: number; updated_at: number
+      }>
+    ).map((row) => ({
+      id: row.id, content: row.content, tags: JSON.parse(row.tags_json) as string[],
+      pinned: row.pinned === 1, archivedAt: row.archived_at, createdAt: row.created_at, updatedAt: row.updated_at
+    }))
+    const conversations = (
+      this.db.prepare('SELECT * FROM ai_conversations ORDER BY created_at ASC, id ASC').all() as unknown as Array<{
+        id: string; title: string; context_insight_ids_json: string; model: string | null
+        created_at: number; updated_at: number
+      }>
+    ).map((row) => ({
+      id: row.id, title: row.title, contextInsightIds: JSON.parse(row.context_insight_ids_json) as string[],
+      model: row.model, createdAt: row.created_at, updatedAt: row.updated_at
+    }))
+    const messages = (
+      this.db.prepare('SELECT * FROM ai_chat_messages ORDER BY created_at ASC, id ASC').all() as unknown as Array<{
+        id: string; conversation_id: string; role: 'user' | 'assistant'; content: string
+        model: string | null; created_at: number; updated_at: number
+      }>
+    ).map((row) => ({
+      id: row.id, conversationId: row.conversation_id, role: row.role, content: row.content,
+      model: row.model, createdAt: row.created_at, updatedAt: row.updated_at
+    }))
     return normalizePayload({
       format: SYNC_FORMAT,
       version: SYNC_VERSION,
@@ -231,7 +299,13 @@ export class SyncService {
       categories,
       entries,
       commitments,
+      commitmentProgress,
       reports,
+      habits,
+      habitCheckins,
+      ideas,
+      conversations,
+      messages,
       tombstones
     })
   }
@@ -242,7 +316,13 @@ export class SyncService {
     this.db.exec('BEGIN IMMEDIATE;')
     try {
       this.db.exec(`
+        DELETE FROM ai_chat_messages;
+        DELETE FROM ai_conversations;
+        DELETE FROM habit_checkins;
+        DELETE FROM habits;
+        DELETE FROM ideas;
         DELETE FROM time_entries;
+        DELETE FROM commitment_progress;
         DELETE FROM commitments;
         DELETE FROM ai_reports;
         DELETE FROM categories WHERE is_preset = 0;
@@ -273,13 +353,19 @@ export class SyncService {
       }
       const upsertCommitment = this.db.prepare(
         `INSERT INTO commitments
-           (id, horizon_key, title, details, target_date, done, completed_at, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, horizon_key, title, details, target_date, estimated_minutes, wait_reason, importance,
+            current_stage, stage_updated_at, done, completed_at, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            horizon_key = excluded.horizon_key,
            title = excluded.title,
            details = excluded.details,
            target_date = excluded.target_date,
+           estimated_minutes = excluded.estimated_minutes,
+           wait_reason = excluded.wait_reason,
+           importance = excluded.importance,
+           current_stage = excluded.current_stage,
+           stage_updated_at = excluded.stage_updated_at,
            done = excluded.done,
            completed_at = excluded.completed_at,
            sort_order = excluded.sort_order,
@@ -293,12 +379,26 @@ export class SyncService {
           item.title,
           item.details,
           item.targetDate,
+          item.estimatedMinutes,
+          item.waitReason,
+          item.importance,
+          item.currentStage ?? null,
+          item.stageUpdatedAt ?? null,
           item.done ? 1 : 0,
           item.completedAt,
           item.sortOrder,
           item.createdAt,
           item.updatedAt
         )
+      }
+      const commitmentIds = new Set(payload.commitments.map((item) => item.id))
+      const insertProgress = this.db.prepare(
+        `INSERT INTO commitment_progress (id, commitment_id, text, created_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      for (const progress of payload.commitmentProgress ?? []) {
+        if (!commitmentIds.has(progress.commitmentId)) continue
+        insertProgress.run(progress.id, progress.commitmentId, progress.text, progress.createdAt)
       }
       const upsertReport = this.db.prepare(
         `INSERT INTO ai_reports
@@ -339,6 +439,54 @@ export class SyncService {
           entry.note,
           entry.createdAt,
           entry.updatedAt
+        )
+      }
+      const insertHabit = this.db.prepare(
+        `INSERT INTO habits (id, name, color, icon, weekdays_json, archived_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const habit of payload.habits) {
+        insertHabit.run(
+          habit.id, habit.name, habit.color, habit.icon, JSON.stringify(habit.weekdays),
+          habit.archivedAt, habit.createdAt, habit.updatedAt
+        )
+      }
+      const insertCheckin = this.db.prepare(
+        `INSERT INTO habit_checkins (id, habit_id, date_key, created_at) VALUES (?, ?, ?, ?)`
+      )
+      for (const checkin of payload.habitCheckins) {
+        if (!payload.habits.some((habit) => habit.id === checkin.habitId)) continue
+        insertCheckin.run(checkin.id, checkin.habitId, checkin.dateKey, checkin.createdAt)
+      }
+      const insertIdea = this.db.prepare(
+        `INSERT INTO ideas (id, content, tags_json, pinned, archived_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const idea of payload.ideas) {
+        insertIdea.run(
+          idea.id, idea.content, JSON.stringify(idea.tags), idea.pinned ? 1 : 0,
+          idea.archivedAt, idea.createdAt, idea.updatedAt
+        )
+      }
+      const insertConversation = this.db.prepare(
+        `INSERT INTO ai_conversations (id, title, context_insight_ids_json, model, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      for (const conversation of payload.conversations) {
+        insertConversation.run(
+          conversation.id, conversation.title, JSON.stringify(conversation.contextInsightIds),
+          conversation.model, conversation.createdAt, conversation.updatedAt
+        )
+      }
+      const insertMessage = this.db.prepare(
+        `INSERT INTO ai_chat_messages (id, conversation_id, role, content, model, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const message of payload.messages) {
+        if (!payload.conversations.some((item) => item.id === message.conversationId)) continue
+        insertMessage.run(
+          message.id, message.conversationId, message.role, message.content,
+          message.model, message.createdAt, message.updatedAt
         )
       }
       const upsertTombstone = this.db.prepare(

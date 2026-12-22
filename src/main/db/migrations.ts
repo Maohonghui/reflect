@@ -122,5 +122,98 @@ export const migrations: Migration[] = [
         );
       `)
     }
+  },
+  {
+    version: 3,
+    name: 'planning-chat-habits-box',
+    up(db) {
+      db.exec(`
+        ALTER TABLE commitments ADD COLUMN estimated_minutes INTEGER;
+        ALTER TABLE commitments ADD COLUMN wait_reason TEXT;
+        ALTER TABLE commitments ADD COLUMN importance INTEGER;
+
+        CREATE TABLE sync_tombstones_v3 (
+          entity TEXT NOT NULL CHECK (entity IN (
+            'category', 'entry', 'commitment', 'report',
+            'habit', 'habitCheckin', 'idea', 'conversation', 'message'
+          )),
+          id TEXT NOT NULL,
+          deleted_at INTEGER NOT NULL,
+          PRIMARY KEY (entity, id)
+        );
+        INSERT INTO sync_tombstones_v3 (entity, id, deleted_at)
+          SELECT entity, id, deleted_at FROM sync_tombstones;
+        DROP TABLE sync_tombstones;
+        ALTER TABLE sync_tombstones_v3 RENAME TO sync_tombstones;
+
+        CREATE TABLE IF NOT EXISTS habits (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL,
+          icon TEXT NOT NULL DEFAULT 'sparkles',
+          weekdays_json TEXT NOT NULL,
+          archived_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS habit_checkins (
+          id TEXT PRIMARY KEY,
+          habit_id TEXT NOT NULL REFERENCES habits(id) ON DELETE CASCADE,
+          date_key TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (habit_id, date_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_habit_checkins_date ON habit_checkins (date_key);
+
+        CREATE TABLE IF NOT EXISTS ideas (
+          id TEXT PRIMARY KEY,
+          content TEXT NOT NULL,
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+          archived_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS ai_conversations (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          context_insight_ids_json TEXT NOT NULL DEFAULT '[]',
+          model TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS ai_chat_messages (
+          id TEXT PRIMARY KEY,
+          conversation_id TEXT NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+          content TEXT NOT NULL,
+          model TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_conversation
+          ON ai_chat_messages (conversation_id, created_at);
+      `)
+    }
+  },
+  {
+    version: 4,
+    name: 'commitment-progress',
+    up(db) {
+      db.exec(`
+        ALTER TABLE commitments ADD COLUMN current_stage TEXT;
+        ALTER TABLE commitments ADD COLUMN stage_updated_at INTEGER;
+
+        CREATE TABLE IF NOT EXISTS commitment_progress (
+          id TEXT PRIMARY KEY,
+          commitment_id TEXT NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
+          text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_commitment_progress_commitment
+          ON commitment_progress (commitment_id, created_at);
+      `)
+    }
   }
 ]

@@ -60,9 +60,22 @@ export const LIMITS = {
   entryNote: 300,
   commitmentTitle: 100,
   commitmentDetails: 1000,
+  waitReason: 500,
+  progressText: 160,
+  estimatedMinutes: 10080,
+  habitName: 40,
+  ideaContent: 2000,
+  ideaTag: 20,
+  ideaTags: 8,
+  conversationTitle: 60,
+  chatMessage: 4000,
+  chatContextInsights: 5,
   entryMaxMs: 24 * 60 * 60 * 1000,
   reportDays: 3660
 } as const
+
+export const HABIT_COLORS = ['#3F7F78', '#C96F4A', '#6C7BD9', '#D7A33D', '#B36A8E', '#5E9B6F'] as const
+export const HABIT_ICONS = ['sparkles', 'book', 'dumbbell', 'music', 'heart', 'sun'] as const
 
 export const REMINDER_DEFAULTS = {
   time: '23:00',

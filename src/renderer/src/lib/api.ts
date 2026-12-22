@@ -13,8 +13,10 @@ export class ApiError extends Error {
 }
 
 /** Unwrap the IPC Result envelope, turning failures into thrown ApiError values. */
-export async function unwrap<T>(promise: Promise<Result<T>>): Promise<T> {
-  const result = await promise
+export function unwrap<T>(promise: Promise<Result<T>>): Promise<T>
+export function unwrap<T>(result: Result<T>): Promise<T>
+export async function unwrap<T>(input: Promise<Result<T>> | Result<T>): Promise<T> {
+  const result = await input
   if (!result.ok) throw new ApiError(result.error)
   return result.data
 }
