@@ -149,3 +149,9 @@ git push origin v1.2.0
   - `reflect-mobile-v1.1.0.apk`，5,830,056 bytes，SHA-256 `1b987ba363895e51ea8de0782faa1ae1be7a74782ea6189c607cbca8841078d1`（GitHub 服务端 digest 与本地一致；Android debug 签名）
   - `SHA256SUMS.txt` 已上传并从 Release 下载复核，两个哈希与本地一致
   - 发布提交：`38954be`（`feat: release Reflect v1.1.0 with Android app and plaintext sync`）；标签：`v1.1.0`
+- 2026-12-22：发布 **v1.2.0**（习惯系统、灵感箱、任务推进历史、Insight 对话、桌面全控件快捷键、手机直连 DeepSeek）：<https://github.com/Maohonghui/reflect/releases/tag/v1.2.0>（发布说明见 [releases/v1.2.0.md](releases/v1.2.0.md)）
+  - `Reflect-Setup-1.2.0.exe`，131,171,067 bytes，SHA-256 `c379e710bca03f92e02113d36542a7788496d157a55eb68e5e555adf85156775`（GitHub 服务端 digest 与本地一致；未签名 NSIS 安装包）
+  - `reflect-mobile-v1.2.0.apk`，5,878,970 bytes，SHA-256 `5718e79a1513041f3c8b6e816260014bdc9b62ecc335aaa2cbbb96576828a044`（GitHub 服务端 digest 与本地一致；Android debug 签名，versionName 1.2.0 / versionCode 3）
+  - `SHA256SUMS.txt` 已上传，`sha256:e009c917ccd67f521c76ce60289851d253d05972921f775cb3aece21fd59d136` 与本地一致，内容与两个附件哈希一致
+  - 发布提交：`c83611e`（`feat: release Reflect v1.2.0 with habits, insights and shortcuts`）；标签：`v1.2.0`
+  - 验证：`npm run typecheck` 通过；`npm test` 8 个文件 108 项通过；桌面无头预览 20 项审计 / 509 个控件绑定通过；移动视口预览通过；`npm run dist`、`npm run apk:debug`、`apksigner verify`、`aapt2 dump badging` 均通过。真实 DeepSeek 调用与 Android 真机端到端未在本轮执行。
